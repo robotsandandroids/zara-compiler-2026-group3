@@ -11,7 +11,7 @@ parameter = type identifier ;
 # Types: "int", "Dog", pointers such as "Dog *", and arrays such as "int[]"
 type = base_type { type_suffix } ;
 type_suffix = "*" | "[" [ integer ] "]" ;
-base_type = "void" | "int" | "float" | "string" | identifier ;
+base_type = "void" | "int" | "float" | "string" | "bool" | identifier ;
 
 # Archetypes declare function prototypes
 archetype = "archetype" identifier "{" function { function } "}" ;
@@ -60,7 +60,7 @@ add_expression = postfix_expression { ( "+" | "-" ) postfix_expression } ;
 postfix_expression = primary { "." identifier
                              | "(" [ argument_list ] ")"
                              | "[" expression "]" } ;
-primary = identifier | integer | string | "self"
+primary = identifier | integer | string | "true" | "false" | "self"
         | array_literal
         | "new" identifier "(" [ argument_list ] ")"
         | "dynamic_cast" "(" expression ")"

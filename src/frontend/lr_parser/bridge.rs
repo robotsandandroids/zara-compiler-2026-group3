@@ -48,6 +48,8 @@ impl<'a> Tokenizer<'a, Ast> for ZaraTokenizer<'a> {
             TokenKind::Int(s) => ("INT_LIT", Ast::Int(s.parse().unwrap_or(0))),
             TokenKind::Float(s) => ("FLOAT_LIT", Ast::Float(s.parse().unwrap_or(0.0))),
             TokenKind::String(s) => ("STRING_LIT", Ast::Str(s)),
+            TokenKind::True => ("TRUE", Ast::Bool(true)),
+            TokenKind::False => ("FALSE", Ast::Bool(false)),
 
             TokenKind::Ident(s) => ("IDENT", Ast::Ident(s)),
 
@@ -92,6 +94,7 @@ impl<'a> Tokenizer<'a, Ast> for ZaraTokenizer<'a> {
             TokenKind::FloatT => ("FLOAT_T", Ast::Type("float".into())),
             TokenKind::IntT => ("INT_T", Ast::Type("int".into())),
             TokenKind::StringT => ("STRING_T", Ast::Type("string".into())),
+            TokenKind::BoolT => ("BOOL_T", Ast::Type("bool".into())),
             TokenKind::Alias => ("ALIAS", Ast::Empty),
             TokenKind::Fn => ("FN", Ast::Empty),
             TokenKind::While => ("WHILE", Ast::Empty),

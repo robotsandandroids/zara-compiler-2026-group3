@@ -325,6 +325,7 @@ impl<'a> Parser<'a> {
             TokenKind::IntT => Type::Int,
             TokenKind::FloatT => Type::Float,
             TokenKind::StringT => Type::String,
+            TokenKind::BoolT => Type::Bool,
             TokenKind::Ident(name) => Type::Named(name),
             _ => return Err(self.unexpected_token(&token)),
         };
@@ -370,9 +371,13 @@ impl<'a> Parser<'a> {
     /// pointer or array suffixes in between.
     fn looks_like_var_decl(&mut self) -> bool {
         match self.peek_kind() {
-            Some(TokenKind::VoidT | TokenKind::IntT | TokenKind::FloatT | TokenKind::StringT) => {
-                true
-            }
+            Some(
+                TokenKind::VoidT
+                | TokenKind::IntT
+                | TokenKind::FloatT
+                | TokenKind::StringT
+                | TokenKind::BoolT,
+            ) => true,
             Some(TokenKind::Ident(_)) => {
                 let mut index = 1;
                 loop {
@@ -719,6 +724,8 @@ impl<'a> Parser<'a> {
                 Ok(Node::new(ExprKind::FloatLit(value), token.pos))
             }
             TokenKind::String(s) => Ok(Node::new(ExprKind::StringLit(s), token.pos)),
+            TokenKind::True => Ok(Node::new(ExprKind::BoolLit(true), token.pos)),
+            TokenKind::False => Ok(Node::new(ExprKind::BoolLit(false), token.pos)),
             TokenKind::Ident(name) => Ok(Node::new(ExprKind::Variable(name), token.pos)),
             TokenKind::SelfKw => Ok(Node::new(ExprKind::SelfRef, token.pos)),
             TokenKind::New => {
@@ -989,6 +996,24 @@ mod tests {
                     ty: Type::String,
                     name: "name".to_string(),
                     init: None,
+                },
+                loc(1, 1),
+            ),
+            nodes[0]
+        );
+    }
+
+    #[test]
+    fn parse_bool_var_decl() {
+        let test_str = "bool flag = true;";
+        let mut parser = Parser::new(Lexer::new("test", test_str));
+        let nodes = parser.parse();
+        assert_eq!(
+            ast(
+                VarDecl {
+                    ty: Type::Bool,
+                    name: "flag".to_string(),
+                    init: Some(ast(BoolLit(true), loc(1, 13))),
                 },
                 loc(1, 1),
             ),

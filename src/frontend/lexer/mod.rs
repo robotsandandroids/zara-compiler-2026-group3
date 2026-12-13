@@ -182,6 +182,9 @@ impl<'a> Lexer<'a> {
             "else" => self.make_token(TokenKind::Else),
             "int" => self.make_token(TokenKind::IntT),
             "string" => self.make_token(TokenKind::StringT),
+            "bool" => self.make_token(TokenKind::BoolT),
+            "true" => self.make_token(TokenKind::True),
+            "false" => self.make_token(TokenKind::False),
             "alias" => self.make_token(TokenKind::Alias),
             "impl" => self.make_token(TokenKind::Impl),
             "new" => self.make_token(TokenKind::New),
@@ -533,6 +536,9 @@ mod tests {
             TokenKind::FloatT => "float".len(),
             TokenKind::IntT => "int".len(),
             TokenKind::StringT => "string".len(),
+            TokenKind::BoolT => "bool".len(),
+            TokenKind::True => "true".len(),
+            TokenKind::False => "false".len(),
             TokenKind::Alias => "alias".len(),
             TokenKind::Fn => "fn".len(),
             TokenKind::If => "if".len(),
@@ -661,6 +667,15 @@ mod tests {
         assert_eq!(tok(Return, 14, 1, 69), lexer.next_token());
         assert_eq!(tok(StringT, 15, 1, 76), lexer.next_token());
         assert_eq!(tok(Alias, 16, 1, 83), lexer.next_token());
+    }
+
+    #[test]
+    fn bool_keyword_and_literals() {
+        use TokenKind::*;
+        let mut lexer = Lexer::new("test", "bool true false");
+        assert_eq!(tok(BoolT, 1, 1, 0), lexer.next_token());
+        assert_eq!(tok(True, 1, 6, 5), lexer.next_token());
+        assert_eq!(tok(False, 1, 11, 10), lexer.next_token());
     }
 
     #[test]
