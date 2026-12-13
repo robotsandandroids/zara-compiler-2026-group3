@@ -1,5 +1,4 @@
 use super::symbol::SymbolInfo;
-use crate::frontend::sem_analysis::symbol::Symbol;
 use std::collections::HashMap;
 use std::collections::hash_map::Entry;
 
@@ -48,7 +47,7 @@ impl SymbolTable {
 mod tests {
     use super::*;
     use crate::frontend::parser::ast::Type;
-    use crate::frontend::sem_analysis::symbol::Value;
+    use crate::frontend::sem_analysis::symbol::{Symbol, Value};
     use utils::Location;
 
     fn create_symbol(value: i64) -> SymbolInfo {

@@ -18,6 +18,9 @@ enum ParserKind {
     /// Generated LALR(1) parser
     #[value(name = "lr", alias = "lalr")]
     Lr,
+    /// Hand-written bottom-up shift-reduce parser (shows trace/conflicts)
+    #[value(name = "bu", alias = "bottom-up")]
+    BottomUp,
 }
 
 /// Zara Compiler
@@ -72,13 +75,41 @@ fn read_source(file_path: &Path) -> Result<(String, String), ExitCode> {
 }
 
 fn parse_with(parser: ParserKind, name: &str, source: &str) -> Result<String, String> {
-    let program = match parser {
-        ParserKind::RecursiveDescent => parser::parse(name, source).map_err(Report::new),
-        ParserKind::Lr => lr_parser::parse(name, source).map_err(Report::new),
+    match parser {
+        ParserKind::BottomUp => {
+            let out = frontend::bottom_up::parse_with_trace(name, source)
+                .map_err(Report::new)
+                .map_err(|err| format!("{err:?}"))?;
+            let mut text = String::new();
+            for (i, step) in out.trace.iter().enumerate() {
+                text.push_str(&format!(
+                    "{:>3}. {:<50} | lookahead={:<12} | stack={}\n",
+                    i + 1,
+                    step.action,
+                    step.lookahead,
+                    step.stack
+                ));
+            }
+            if !out.conflicts.is_empty() {
+                text.push_str("=== Conflicts (resolved) ===\n");
+                for c in &out.conflicts {
+                    text.push_str(&format!("- {c}\n"));
+                }
+            }
+            text.push_str("=== AST ===\n");
+            text.push_str(&format!("{:#?}", out.ast));
+            Ok(text)
+        }
+        _ => {
+            let program = match parser {
+                ParserKind::RecursiveDescent => parser::parse(name, source).map_err(Report::new),
+                ParserKind::Lr => lr_parser::parse(name, source).map_err(Report::new),
+                ParserKind::BottomUp => unreachable!(),
+            }
+            .map_err(|err| format!("{err:?}"))?;
+            Ok(format!("{program:#?}"))
+        }
     }
-    .map_err(|err| format!("{err:?}"))?;
-
-    Ok(format!("{program:#?}"))
 }
 
 fn main() -> ExitCode {
