@@ -34,7 +34,7 @@ statement = ";"
           | do_while_statement
           | for_statement
           | variable_declaration
-          | "return" expression ";"
+          | "return" [ expression ] ";"
           | expression ";" ;
 
 # Blocks are statements of their own, as in C

@@ -42,7 +42,7 @@ pub enum Ast {
         update: Box<Ast>,
         body: Box<Ast>,
     },
-    Return(Box<Ast>),
+    Return(Option<Box<Ast>>),
     Function {
         ret: String,
         name: String,

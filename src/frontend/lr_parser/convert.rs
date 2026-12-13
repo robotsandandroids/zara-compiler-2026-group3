@@ -107,7 +107,9 @@ fn to_stmt(ast: Ast) -> Result<StmtNode, ConvertError> {
             value: Box::new(to_expr(*value)?),
         })))),
         Ast::ExprStmt(expr) => Ok(node(StmtKind::Expr(to_expr(*expr)?))),
-        Ast::Return(expr) => Ok(node(StmtKind::Return(to_expr(*expr)?))),
+        Ast::Return(expr) => Ok(node(StmtKind::Return(
+            expr.map(|expr| to_expr(*expr)).transpose()?,
+        ))),
         Ast::If {
             cond,
             then_branch,

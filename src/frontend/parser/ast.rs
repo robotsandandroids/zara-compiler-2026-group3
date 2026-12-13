@@ -71,7 +71,7 @@ pub struct ImplDecl {
 #[derive(Debug, PartialEq)]
 pub enum StmtKind {
     Empty,
-    Return(ExprNode),
+    Return(Option<ExprNode>),
     VarDecl {
         ty: Type,
         name: String,
