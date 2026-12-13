@@ -45,6 +45,8 @@ pub enum TokenKind {
     Do,
     Archetype,
     Return,
+    Break,
+    Continue,
     Eof,
     Illegal(char),
 }

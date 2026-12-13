@@ -554,6 +554,16 @@ impl<'a> Parser<'a> {
                 let token = self.next_token().expect("return token was peeked");
                 self.parse_return_stmt(token)
             }
+            Some(TokenKind::Break) => {
+                let token = self.next_token().expect("break token was peeked");
+                self.expect(TokenKind::SemiColon)?;
+                Ok(Node::new(StmtKind::Break, token.pos))
+            }
+            Some(TokenKind::Continue) => {
+                let token = self.next_token().expect("continue token was peeked");
+                self.expect(TokenKind::SemiColon)?;
+                Ok(Node::new(StmtKind::Continue, token.pos))
+            }
             Some(TokenKind::Alias) => {
                 let (pos, name, ty) = self.parse_type_alias_parts()?;
                 Ok(Node::new(StmtKind::TypeAlias { name, ty }, pos))
@@ -1592,6 +1602,42 @@ mod tests {
             panic!("expected a block body");
         };
         assert_eq!(stmts.len(), 7);
+    }
+
+    #[test]
+    fn parse_break_and_continue_in_loops() {
+        let source = r#"fn void main() {
+            while (1) { break; }
+            do { continue; } while (1);
+            for (;;) { break; }
+        }"#;
+        let program = parse("test", source).unwrap();
+        let DeclKind::Function(function) = &program[0].kind else {
+            panic!("expected a function");
+        };
+        let Some(Node {
+            kind: StmtKind::Block(stmts),
+            ..
+        }) = &function.body
+        else {
+            panic!("expected a block body");
+        };
+
+        assert!(matches!(
+            &stmts[0].kind,
+            StmtKind::While { body, .. }
+                if matches!(&body.kind, StmtKind::Block(inner) if matches!(inner[0].kind, StmtKind::Break))
+        ));
+        assert!(matches!(
+            &stmts[1].kind,
+            StmtKind::DoWhile { body, .. }
+                if matches!(&body.kind, StmtKind::Block(inner) if matches!(inner[0].kind, StmtKind::Continue))
+        ));
+        assert!(matches!(
+            &stmts[2].kind,
+            StmtKind::For { body, .. }
+                if matches!(&body.kind, StmtKind::Block(inner) if matches!(inner[0].kind, StmtKind::Break))
+        ));
     }
 
     #[test]

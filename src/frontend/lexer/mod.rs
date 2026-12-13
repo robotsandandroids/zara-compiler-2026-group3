@@ -188,6 +188,8 @@ impl<'a> Lexer<'a> {
             "self" => self.make_token(TokenKind::SelfKw),
             "dynamic_cast" => self.make_token(TokenKind::DynamicCast),
             "return" => self.make_token(TokenKind::Return),
+            "break" => self.make_token(TokenKind::Break),
+            "continue" => self.make_token(TokenKind::Continue),
             "void" => self.make_token(TokenKind::VoidT),
             "while" => self.make_token(TokenKind::While),
             _ => self.make_token(TokenKind::Ident(ident)),
@@ -541,6 +543,8 @@ mod tests {
             TokenKind::Do => "do".len(),
             TokenKind::Archetype => "archetype".len(),
             TokenKind::Return => "return".len(),
+            TokenKind::Break => "break".len(),
+            TokenKind::Continue => "continue".len(),
             _ => 1,
         }
     }
@@ -676,6 +680,14 @@ mod tests {
         use TokenKind::*;
         let mut lexer = Lexer::new("test", "do");
         assert_eq!(tok(Do, 1, 1, 0), lexer.next_token());
+    }
+
+    #[test]
+    fn loop_control_keywords() {
+        use TokenKind::*;
+        let mut lexer = Lexer::new("test", "break continue");
+        assert_eq!(tok(Break, 1, 1, 0), lexer.next_token());
+        assert_eq!(tok(Continue, 1, 7, 6), lexer.next_token());
     }
 
     #[test]

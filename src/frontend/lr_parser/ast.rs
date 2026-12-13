@@ -43,6 +43,8 @@ pub enum Ast {
         body: Box<Ast>,
     },
     Return(Box<Ast>),
+    Break,
+    Continue,
     Function {
         ret: String,
         name: String,

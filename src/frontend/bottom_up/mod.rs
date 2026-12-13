@@ -283,6 +283,8 @@ impl<'a> Parser<'a> {
                         | TokenKind::Do
                         | TokenKind::For
                         | TokenKind::Return
+                        | TokenKind::Break
+                        | TokenKind::Continue
                         | TokenKind::LBrace
                         | TokenKind::Ident(_)
                         | TokenKind::Int(_)
@@ -617,6 +619,16 @@ impl<'a> Parser<'a> {
             Some(TokenKind::Do) => self.parse_do_while(),
             Some(TokenKind::For) => self.parse_for(),
             Some(TokenKind::Return) => self.parse_return(),
+            Some(TokenKind::Break) => {
+                let tok = self.expect(TokenKind::Break)?;
+                self.expect(TokenKind::SemiColon)?;
+                Ok(Node::new(StmtKind::Break, tok.pos))
+            }
+            Some(TokenKind::Continue) => {
+                let tok = self.expect(TokenKind::Continue)?;
+                self.expect(TokenKind::SemiColon)?;
+                Ok(Node::new(StmtKind::Continue, tok.pos))
+            }
             Some(TokenKind::Alias) => {
                 let pos = self.peek_pos().unwrap_or(Location { row: 0, col: 0 });
                 self.next_token();
@@ -1073,6 +1085,8 @@ fn token_name(kind: TokenKind) -> String {
         TokenKind::For => "for".into(),
         TokenKind::Fn => "fn".into(),
         TokenKind::Return => "return".into(),
+        TokenKind::Break => "break".into(),
+        TokenKind::Continue => "continue".into(),
         TokenKind::Class => "class".into(),
         TokenKind::New => "new".into(),
         TokenKind::SelfKw => "self".into(),

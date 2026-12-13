@@ -97,6 +97,8 @@ impl<'a> Tokenizer<'a, Ast> for ZaraTokenizer<'a> {
             TokenKind::While => ("WHILE", Ast::Empty),
             TokenKind::Archetype => ("ARCHETYPE", Ast::Empty),
             TokenKind::Return => ("RETURN", Ast::Empty),
+            TokenKind::Break => ("BREAK", Ast::Empty),
+            TokenKind::Continue => ("CONTINUE", Ast::Empty),
 
             TokenKind::Illegal(c) => ("ILLEGAL", Ast::Str(c.to_string())),
         };
