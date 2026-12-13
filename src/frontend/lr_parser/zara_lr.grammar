@@ -92,7 +92,8 @@ AssignCore --> IDENT:n SLASHEQ Expr:e { Ast::CompoundAssign { op: "/=".into(), t
 
 ExprStmt --> Expr:e SEMI { Ast::ExprStmt(Box::new(e.value)) }
 
-ReturnStmt --> RETURN Expr:e SEMI { Ast::Return(Box::new(e.value)) }
+ReturnStmt --> RETURN Expr:e SEMI { Ast::Return(Some(Box::new(e.value))) }
+ReturnStmt --> RETURN SEMI { Ast::Return(None) }
 
 IfStmt --> IF LPAREN Expr:c RPAREN Stmt:t { Ast::If { cond: Box::new(c.value), then_branch: Box::new(t.value), else_branch: None } }
 IfStmt --> IF LPAREN Expr:c RPAREN Stmt:t ELSE Stmt:e { Ast::If { cond: Box::new(c.value), then_branch: Box::new(t.value), else_branch: Some(Box::new(e.value)) } }
