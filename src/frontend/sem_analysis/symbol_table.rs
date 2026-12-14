@@ -5,7 +5,9 @@ use std::collections::hash_map::Entry;
 pub struct SymbolTable {
     symbols: HashMap<String, SymbolInfo>,
 }
+
 impl SymbolTable {
+
     //useful for creating new instances of Symbol table
     pub fn new() -> Self {
         Self {
@@ -23,6 +25,7 @@ impl SymbolTable {
             Entry::Occupied(_) => false,
         }
     }
+    
     ///update an existing symbol
     pub fn update(&mut self, name: &str, info: SymbolInfo) -> bool {
         if let Some(existing) = self.symbols.get_mut(name) {

@@ -55,7 +55,10 @@ variable_declaration = type identifier [ "=" expression ] ";" ;
 # Expressions: literals, calls, field access, indexing, array literals,
 # arithmetic, assignment, new, dynamic_cast
 expression = assignment ;
-assignment = add_expression [ "=" assignment ] ;
+# accepting comparisons for the loops
+assignment = equality_expression [ "=" assignment ] ;
+equality_expression = relational_expression { ("==" | "!=") relational_expression } ;
+relational_expression = add_expression { ("<=" | ">=" | "<" | ">") add_expression } ;
 add_expression = postfix_expression { ( "+" | "-" ) postfix_expression } ;
 postfix_expression = primary { "." identifier
                              | "(" [ argument_list ] ")"
