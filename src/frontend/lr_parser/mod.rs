@@ -112,4 +112,26 @@ mod tests {
         assert!(matches!(program[0].kind, DeclKind::TypeAlias { .. }));
         assert!(matches!(program[1].kind, DeclKind::Function(_)));
     }
+
+    #[test]
+    fn parses_unary_plus_compound_assign_and_inc_dec() {
+        let source = r#"
+fn void main() {
+    int x = +1;
+    x += 2;
+    x -= 1;
+    x *= 3;
+    x /= 2;
+    x++;
+    x--;
+    ++x;
+    --x;
+    for (int i = 0; i < 10; i++) {}
+}
+"#;
+        let program = parse("test", source).unwrap();
+        assert_eq!(program.len(), 1);
+        assert!(parse("test", "fn void main() { 1++; }").is_err());
+        assert!(parse("test", "fn void main() { ++1; }").is_err());
+    }
 }

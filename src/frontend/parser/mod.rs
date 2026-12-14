@@ -2,8 +2,9 @@ pub mod ast;
 
 use crate::frontend::lexer::{LexError, Lexer, token::Token, token::TokenKind};
 use crate::frontend::parser::ast::{
-    ArchetypeDecl, BinaryOp, ClassDecl, DeclKind, DeclNode, ExprKind, ExprNode, FieldDecl,
-    FunctionDecl, FunctionNode, ImplDecl, Node, Param, Program, StmtKind, StmtNode, Type, UnaryOp,
+    ArchetypeDecl, BinaryOp, ClassDecl, CompoundAssignOp, DeclKind, DeclNode, ExprKind, ExprNode,
+    FieldDecl, FunctionDecl, FunctionNode, ImplDecl, Node, Param, Program, StmtKind, StmtNode,
+    Type, UnaryOp, UpdateOp,
 };
 use miette::{Diagnostic, NamedSource, SourceSpan};
 use std::collections::VecDeque;
@@ -71,6 +72,18 @@ pub enum ParseError {
         #[source_code]
         src: NamedSource<String>,
         #[label("this array size is not a valid `usize`")]
+        span: SourceSpan,
+    },
+
+    #[error("invalid assignment or update target")]
+    #[diagnostic(
+        code(parser::invalid_lvalue),
+        help("expected a variable, field access, or array element")
+    )]
+    InvalidLvalue {
+        #[source_code]
+        src: NamedSource<String>,
+        #[label("cannot assign to or update this expression")]
         span: SourceSpan,
     },
 
@@ -636,6 +649,28 @@ impl<'a> Parser<'a> {
                         pos,
                     );
                 }
+                Some(TokenKind::PlusPlus | TokenKind::MinusMinus) => {
+                    let op_token = self.next_token().expect("update token was peeked");
+                    if !is_lvalue(&lhs) {
+                        return Err(ParseError::InvalidLvalue {
+                            src: self.lexer.named_source(),
+                            span: self.token_span(&op_token),
+                        });
+                    }
+                    let op = match op_token.kind {
+                        TokenKind::PlusPlus => UpdateOp::Inc,
+                        TokenKind::MinusMinus => UpdateOp::Dec,
+                        _ => unreachable!(),
+                    };
+                    let pos = lhs.pos;
+                    lhs = Node::new(
+                        ExprKind::PostfixUpdate {
+                            op,
+                            expr: Box::new(lhs),
+                        },
+                        pos,
+                    );
+                }
                 _ => break,
             }
         }
@@ -647,11 +682,41 @@ impl<'a> Parser<'a> {
                 if min_bp > 0 {
                     break;
                 }
-                self.next_token();
+                let op_token = self.next_token().expect("equal token was peeked");
+                if !is_lvalue(&lhs) {
+                    return Err(ParseError::InvalidLvalue {
+                        src: self.lexer.named_source(),
+                        span: self.token_span(&op_token),
+                    });
+                }
                 let value = self.parse_expr_bp(0)?;
                 let pos = lhs.pos;
                 lhs = Node::new(
                     ExprKind::Assign {
+                        target: Box::new(lhs),
+                        value: Box::new(value),
+                    },
+                    pos,
+                );
+                continue;
+            }
+
+            if let Some(op) = compound_assign_op(&kind) {
+                if min_bp > 0 {
+                    break;
+                }
+                let op_token = self.next_token().expect("compound assign token was peeked");
+                if !is_lvalue(&lhs) {
+                    return Err(ParseError::InvalidLvalue {
+                        src: self.lexer.named_source(),
+                        span: self.token_span(&op_token),
+                    });
+                }
+                let value = self.parse_expr_bp(0)?;
+                let pos = lhs.pos;
+                lhs = Node::new(
+                    ExprKind::CompoundAssign {
+                        op,
                         target: Box::new(lhs),
                         value: Box::new(value),
                     },
@@ -734,11 +799,42 @@ impl<'a> Parser<'a> {
                 self.expect(TokenKind::RParen)?;
                 Ok(Node::new(ExprKind::DynamicCast(Box::new(expr)), token.pos))
             }
+            TokenKind::Plus => {
+                let expr = self.parse_expr_bp(PREFIX_BINDING_POWER)?;
+                Ok(Node::new(
+                    ExprKind::Unary {
+                        op: UnaryOp::Pos,
+                        expr: Box::new(expr),
+                    },
+                    token.pos,
+                ))
+            }
             TokenKind::Minus => {
                 let expr = self.parse_expr_bp(PREFIX_BINDING_POWER)?;
                 Ok(Node::new(
                     ExprKind::Unary {
                         op: UnaryOp::Neg,
+                        expr: Box::new(expr),
+                    },
+                    token.pos,
+                ))
+            }
+            TokenKind::PlusPlus | TokenKind::MinusMinus => {
+                let expr = self.parse_expr_bp(PREFIX_BINDING_POWER)?;
+                if !is_lvalue(&expr) {
+                    return Err(ParseError::InvalidLvalue {
+                        src: self.lexer.named_source(),
+                        span,
+                    });
+                }
+                let op = match token.kind {
+                    TokenKind::PlusPlus => UpdateOp::Inc,
+                    TokenKind::MinusMinus => UpdateOp::Dec,
+                    _ => unreachable!(),
+                };
+                Ok(Node::new(
+                    ExprKind::PrefixUpdate {
+                        op,
                         expr: Box::new(expr),
                     },
                     token.pos,
@@ -798,6 +894,23 @@ impl<'a> Parser<'a> {
             TokenKind::Ident(name) => Ok(name),
             _ => Err(self.unexpected_token(&token)),
         }
+    }
+}
+
+fn is_lvalue(expr: &ExprNode) -> bool {
+    matches!(
+        expr.kind,
+        ExprKind::Variable(_) | ExprKind::Field { .. } | ExprKind::Index { .. }
+    )
+}
+
+fn compound_assign_op(kind: &TokenKind) -> Option<CompoundAssignOp> {
+    match kind {
+        TokenKind::PlusEqual => Some(CompoundAssignOp::Add),
+        TokenKind::MinusEqual => Some(CompoundAssignOp::Sub),
+        TokenKind::StarEqual => Some(CompoundAssignOp::Mul),
+        TokenKind::SlashEqual => Some(CompoundAssignOp::Div),
+        _ => None,
     }
 }
 
@@ -1859,6 +1972,164 @@ mod tests {
                 &source[start..end],
                 expected_lexeme,
                 "wrong span for `{source}`"
+            );
+        }
+    }
+
+    #[test]
+    fn parse_unary_plus_compound_assign_and_inc_dec() {
+        let source = r#"
+fn void main() {
+    int x = +1;
+    x += 2;
+    x -= 1;
+    x *= 3;
+    x /= 2;
+    x++;
+    x--;
+    ++x;
+    --x;
+    for (int i = 0; i < 10; i++) {
+        arr[i] += +1;
+        obj.count++;
+    }
+}
+"#;
+        let program = parse("test", source).unwrap();
+        let DeclKind::Function(func) = &program[0].kind else {
+            panic!("expected function");
+        };
+        let Some(body) = &func.body else {
+            panic!("expected body");
+        };
+        let StmtKind::Block(stmts) = &body.kind else {
+            panic!("expected block");
+        };
+        assert!(matches!(
+            &stmts[0].kind,
+            StmtKind::VarDecl {
+                init: Some(ExprNode {
+                    kind: ExprKind::Unary {
+                        op: UnaryOp::Pos,
+                        ..
+                    },
+                    ..
+                }),
+                ..
+            }
+        ));
+        assert!(matches!(
+            &stmts[1].kind,
+            StmtKind::Expr(ExprNode {
+                kind: ExprKind::CompoundAssign {
+                    op: CompoundAssignOp::Add,
+                    ..
+                },
+                ..
+            })
+        ));
+        assert!(matches!(
+            &stmts[2].kind,
+            StmtKind::Expr(ExprNode {
+                kind: ExprKind::CompoundAssign {
+                    op: CompoundAssignOp::Sub,
+                    ..
+                },
+                ..
+            })
+        ));
+        assert!(matches!(
+            &stmts[3].kind,
+            StmtKind::Expr(ExprNode {
+                kind: ExprKind::CompoundAssign {
+                    op: CompoundAssignOp::Mul,
+                    ..
+                },
+                ..
+            })
+        ));
+        assert!(matches!(
+            &stmts[4].kind,
+            StmtKind::Expr(ExprNode {
+                kind: ExprKind::CompoundAssign {
+                    op: CompoundAssignOp::Div,
+                    ..
+                },
+                ..
+            })
+        ));
+        assert!(matches!(
+            &stmts[5].kind,
+            StmtKind::Expr(ExprNode {
+                kind: ExprKind::PostfixUpdate {
+                    op: UpdateOp::Inc,
+                    ..
+                },
+                ..
+            })
+        ));
+        assert!(matches!(
+            &stmts[6].kind,
+            StmtKind::Expr(ExprNode {
+                kind: ExprKind::PostfixUpdate {
+                    op: UpdateOp::Dec,
+                    ..
+                },
+                ..
+            })
+        ));
+        assert!(matches!(
+            &stmts[7].kind,
+            StmtKind::Expr(ExprNode {
+                kind: ExprKind::PrefixUpdate {
+                    op: UpdateOp::Inc,
+                    ..
+                },
+                ..
+            })
+        ));
+        assert!(matches!(
+            &stmts[8].kind,
+            StmtKind::Expr(ExprNode {
+                kind: ExprKind::PrefixUpdate {
+                    op: UpdateOp::Dec,
+                    ..
+                },
+                ..
+            })
+        ));
+    }
+
+    #[test]
+    fn parse_inc_dec_precedence_and_lvalue_validation() {
+        let mut parser = Parser::new(Lexer::new("test", "-x++;"));
+        let stmts = parser.parse();
+        assert!(matches!(
+            &stmts[0].kind,
+            StmtKind::Expr(ExprNode {
+                kind: ExprKind::Unary {
+                    op: UnaryOp::Neg,
+                    expr,
+                },
+                ..
+            }) if matches!(
+                expr.kind,
+                ExprKind::PostfixUpdate { op: UpdateOp::Inc, .. }
+            )
+        ));
+
+        for invalid in [
+            "fn void main() { 1++; }",
+            "fn void main() { ++1; }",
+            "fn void main() { (x + 1)++; }",
+            "fn void main() { --(x + 1); }",
+            "fn void main() { 1 += 2; }",
+            "fn void main() { (x + 1) = 2; }",
+        ] {
+            let err = parse("test", invalid).unwrap_err();
+            assert!(
+                matches!(err, ParseError::InvalidLvalue { .. }),
+                "expected InvalidLvalue for `{invalid}`, got {err:?}"
             );
         }
     }

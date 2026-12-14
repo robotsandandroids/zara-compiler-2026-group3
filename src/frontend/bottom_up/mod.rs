@@ -1,7 +1,8 @@
 use crate::frontend::lexer::{LexError, Lexer, token::Token, token::TokenKind};
 use crate::frontend::parser::ast::{
-    ArchetypeDecl, BinaryOp, ClassDecl, DeclKind, DeclNode, ExprKind, ExprNode, FieldDecl,
-    FunctionDecl, FunctionNode, ImplDecl, Node, Param, Program, StmtKind, StmtNode, Type, UnaryOp,
+    ArchetypeDecl, BinaryOp, ClassDecl, CompoundAssignOp, DeclKind, DeclNode, ExprKind, ExprNode,
+    FieldDecl, FunctionDecl, FunctionNode, ImplDecl, Node, Param, Program, StmtKind, StmtNode,
+    Type, UnaryOp, UpdateOp,
 };
 use miette::{Diagnostic, NamedSource, SourceSpan};
 use std::collections::VecDeque;
@@ -108,7 +109,7 @@ enum Assoc {
 
 fn precedence(op: &str) -> Option<(u8, Assoc)> {
     match op {
-        "=" => Some((1, Assoc::Right)),
+        "=" | "+=" | "-=" | "*=" | "/=" => Some((1, Assoc::Right)),
         "==" | "!=" | "<" | ">" | "<=" | ">=" => Some((2, Assoc::Left)),
         "+" | "-" => Some((3, Assoc::Left)),
         "*" | "/" => Some((4, Assoc::Left)),
@@ -123,6 +124,10 @@ fn infix_op(kind: &TokenKind) -> Option<(&'static str, BinaryOp)> {
         TokenKind::Star => Some(("*", BinaryOp::Mul)),
         TokenKind::Slash => Some(("/", BinaryOp::Div)),
         TokenKind::Equal => Some(("=", BinaryOp::Add)), // sentinel, handled specially
+        TokenKind::PlusEqual => Some(("+=", BinaryOp::Add)),
+        TokenKind::MinusEqual => Some(("-=", BinaryOp::Sub)),
+        TokenKind::StarEqual => Some(("*=", BinaryOp::Mul)),
+        TokenKind::SlashEqual => Some(("/=", BinaryOp::Div)),
         TokenKind::EqualEqual => Some(("==", BinaryOp::Eq)),
         TokenKind::BangEqual => Some(("!=", BinaryOp::Ne)),
         TokenKind::Less => Some(("<", BinaryOp::Lt)),
@@ -778,18 +783,62 @@ impl<'a> Parser<'a> {
         loop {
             if expect_operand {
                 // prefix / primary
-                if matches!(self.peek_kind(), Some(TokenKind::Minus)) {
+                if matches!(
+                    self.peek_kind(),
+                    Some(
+                        TokenKind::Plus
+                            | TokenKind::Minus
+                            | TokenKind::PlusPlus
+                            | TokenKind::MinusMinus
+                    )
+                ) {
                     let tok = self.next_token().unwrap();
-                    // unary minus: parse a primary/postfix then wrap
                     let operand = self.parse_postfix_primary()?;
-                    let expr = Node::new(
-                        ExprKind::Unary {
-                            op: UnaryOp::Neg,
-                            expr: Box::new(operand),
-                        },
-                        tok.pos,
-                    );
-                    self.record("reduce - Primary -> Unary", "neg");
+                    let expr = match tok.kind {
+                        TokenKind::Plus => {
+                            self.record("reduce + Primary -> Unary", "pos");
+                            Node::new(
+                                ExprKind::Unary {
+                                    op: UnaryOp::Pos,
+                                    expr: Box::new(operand),
+                                },
+                                tok.pos,
+                            )
+                        }
+                        TokenKind::Minus => {
+                            self.record("reduce - Primary -> Unary", "neg");
+                            Node::new(
+                                ExprKind::Unary {
+                                    op: UnaryOp::Neg,
+                                    expr: Box::new(operand),
+                                },
+                                tok.pos,
+                            )
+                        }
+                        TokenKind::PlusPlus | TokenKind::MinusMinus => {
+                            if !is_lvalue(&operand) {
+                                return Err(ParseError::Message {
+                                    message: "invalid update target".to_string(),
+                                    src: self.lexer.named_source(),
+                                    span: (tok.offset, tok.end_offset - tok.offset).into(),
+                                });
+                            }
+                            let op = if tok.kind == TokenKind::PlusPlus {
+                                UpdateOp::Inc
+                            } else {
+                                UpdateOp::Dec
+                            };
+                            self.record("reduce ++/-- Primary -> PrefixUpdate", "prefix_update");
+                            Node::new(
+                                ExprKind::PrefixUpdate {
+                                    op,
+                                    expr: Box::new(operand),
+                                },
+                                tok.pos,
+                            )
+                        }
+                        _ => unreachable!(),
+                    };
                     values.push(expr);
                     expect_operand = false;
                     continue;
@@ -886,6 +935,32 @@ impl<'a> Parser<'a> {
                 },
                 pos,
             )
+        } else if let Some(comp_op) = match op_str {
+            "+=" => Some(CompoundAssignOp::Add),
+            "-=" => Some(CompoundAssignOp::Sub),
+            "*=" => Some(CompoundAssignOp::Mul),
+            "/=" => Some(CompoundAssignOp::Div),
+            _ => None,
+        } {
+            if !is_lvalue(&left) {
+                return Err(ParseError::Message {
+                    message: "invalid compound assignment target".to_string(),
+                    src: self.lexer.named_source(),
+                    span: (self.lexer.source().len(), 0).into(),
+                });
+            }
+            self.record(
+                format!("reduce Expr {op_str} Expr -> CompoundAssign"),
+                op_str,
+            );
+            Node::new(
+                ExprKind::CompoundAssign {
+                    op: comp_op,
+                    target: Box::new(left),
+                    value: Box::new(right),
+                },
+                pos,
+            )
         } else {
             self.record(format!("reduce Expr {op_str} Expr -> Expr"), op_str);
             Node::new(
@@ -945,6 +1020,30 @@ impl<'a> Parser<'a> {
                         pos,
                     );
                     self.record("reduce Postfix [ Expr ] -> Index", "index");
+                }
+                Some(TokenKind::PlusPlus | TokenKind::MinusMinus) => {
+                    let tok = self.next_token().unwrap();
+                    if !is_lvalue(&expr) {
+                        return Err(ParseError::Message {
+                            message: "invalid update target".to_string(),
+                            src: self.lexer.named_source(),
+                            span: (tok.offset, tok.end_offset - tok.offset).into(),
+                        });
+                    }
+                    let op = if tok.kind == TokenKind::PlusPlus {
+                        UpdateOp::Inc
+                    } else {
+                        UpdateOp::Dec
+                    };
+                    let pos = expr.pos;
+                    expr = Node::new(
+                        ExprKind::PostfixUpdate {
+                            op,
+                            expr: Box::new(expr),
+                        },
+                        pos,
+                    );
+                    self.record("reduce Postfix ++/-- -> PostfixUpdate", "postfix_update");
                 }
                 _ => break,
             }
@@ -1111,11 +1210,37 @@ fn summarize_expr(e: &ExprNode) -> String {
         ExprKind::SelfRef => "self".into(),
         ExprKind::Binary { op, .. } => format!("(…{:?}…)", op),
         ExprKind::Assign { .. } => "(…=…)".into(),
+        ExprKind::CompoundAssign { op, .. } => format!("(…{op:?}=…)"),
+        ExprKind::PrefixUpdate { op, .. } => format!("({op:?}…)"),
+        ExprKind::PostfixUpdate { op, .. } => format!("(…{op:?})"),
         ExprKind::Call { .. } => "call()".into(),
         ExprKind::Field { name, .. } => format!(".{name}"),
         ExprKind::Index { .. } => "index[]".into(),
         ExprKind::New { class, .. } => format!("new {class}"),
         ExprKind::DynamicCast(_) => "dynamic_cast".into(),
         ExprKind::Unary { .. } => "(-…)".into(),
+    }
+}
+
+fn is_lvalue(expr: &ExprNode) -> bool {
+    matches!(
+        expr.kind,
+        ExprKind::Variable(_) | ExprKind::Field { .. } | ExprKind::Index { .. }
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_unary_plus_compound_assign_and_inc_dec() {
+        let source =
+            "fn void main() { int x = +1; x += 2; x -= 1; x *= 3; x /= 2; x++; x--; ++x; --x; }";
+        let output = parse_with_trace("test", source).unwrap();
+        assert_eq!(output.ast.len(), 1);
+        assert!(parse_with_trace("test", "fn void main() { 1++; }").is_err());
+        assert!(parse_with_trace("test", "fn void main() { ++1; }").is_err());
+        assert!(parse_with_trace("test", "fn void main() { 1 += 2; }").is_err());
     }
 }
