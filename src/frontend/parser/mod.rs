@@ -116,6 +116,7 @@ pub fn parse(source_name: &str, source: &str) -> Result<Program, ParseError> {
 struct Parser<'a> {
     lexer: Lexer<'a>,
     peeked: VecDeque<Token>,
+    last_token_end: usize,
 }
 
 impl<'a> Parser<'a> {
@@ -123,6 +124,7 @@ impl<'a> Parser<'a> {
         Self {
             lexer,
             peeked: VecDeque::new(),
+            last_token_end: 0,
         }
     }
 
@@ -146,7 +148,31 @@ impl<'a> Parser<'a> {
 
     fn next_token(&mut self) -> Option<Token> {
         self.fill_lookahead(1);
-        self.peeked.pop_front()
+        let token = self.peeked.pop_front();
+        if let Some(ref t) = token {
+            self.last_token_end = t.end_offset;
+        }
+        token
+    }
+
+    fn peek_offset(&mut self) -> Option<usize> {
+        self.fill_lookahead(1);
+        self.peeked.front().map(|token| token.offset)
+    }
+
+    fn span_from(&self, start: usize) -> SourceSpan {
+        (start, self.last_token_end.saturating_sub(start)).into()
+    }
+
+    fn ensure_lvalue(&self, expr: &ExprNode, start: usize) -> Result<(), ParseError> {
+        if is_lvalue(expr) {
+            Ok(())
+        } else {
+            Err(ParseError::InvalidLvalue {
+                src: self.lexer.named_source(),
+                span: self.span_from(start),
+            })
+        }
     }
 
     fn peek_pos(&mut self) -> Option<Location> {
@@ -626,6 +652,7 @@ impl<'a> Parser<'a> {
     }
 
     fn parse_expr_bp(&mut self, min_bp: u8) -> Result<ExprNode, ParseError> {
+        let lhs_start = self.peek_offset().unwrap_or(self.last_token_end);
         let mut lhs = self.parse_prefix()?;
 
         // Postfix operators bind tighter than any infix operator.
@@ -670,13 +697,8 @@ impl<'a> Parser<'a> {
                     );
                 }
                 Some(TokenKind::PlusPlus | TokenKind::MinusMinus) => {
+                    self.ensure_lvalue(&lhs, lhs_start)?;
                     let op_token = self.next_token().expect("update token was peeked");
-                    if !is_lvalue(&lhs) {
-                        return Err(ParseError::InvalidLvalue {
-                            src: self.lexer.named_source(),
-                            span: self.token_span(&op_token),
-                        });
-                    }
                     let op = match op_token.kind {
                         TokenKind::PlusPlus => UpdateOp::Inc,
                         TokenKind::MinusMinus => UpdateOp::Dec,
@@ -702,13 +724,8 @@ impl<'a> Parser<'a> {
                 if min_bp > 0 {
                     break;
                 }
-                let op_token = self.next_token().expect("equal token was peeked");
-                if !is_lvalue(&lhs) {
-                    return Err(ParseError::InvalidLvalue {
-                        src: self.lexer.named_source(),
-                        span: self.token_span(&op_token),
-                    });
-                }
+                self.ensure_lvalue(&lhs, lhs_start)?;
+                self.next_token().expect("equal token was peeked");
                 let value = self.parse_expr_bp(0)?;
                 let pos = lhs.pos;
                 lhs = Node::new(
@@ -725,13 +742,8 @@ impl<'a> Parser<'a> {
                 if min_bp > 0 {
                     break;
                 }
-                let op_token = self.next_token().expect("compound assign token was peeked");
-                if !is_lvalue(&lhs) {
-                    return Err(ParseError::InvalidLvalue {
-                        src: self.lexer.named_source(),
-                        span: self.token_span(&op_token),
-                    });
-                }
+                self.ensure_lvalue(&lhs, lhs_start)?;
+                self.next_token().expect("compound assign token was peeked");
                 let value = self.parse_expr_bp(0)?;
                 let pos = lhs.pos;
                 lhs = Node::new(
@@ -840,13 +852,9 @@ impl<'a> Parser<'a> {
                 ))
             }
             TokenKind::PlusPlus | TokenKind::MinusMinus => {
+                let target_start = self.peek_offset().unwrap_or(self.last_token_end);
                 let expr = self.parse_expr_bp(PREFIX_BINDING_POWER)?;
-                if !is_lvalue(&expr) {
-                    return Err(ParseError::InvalidLvalue {
-                        src: self.lexer.named_source(),
-                        span,
-                    });
-                }
+                self.ensure_lvalue(&expr, target_start)?;
                 let op = match token.kind {
                     TokenKind::PlusPlus => UpdateOp::Inc,
                     TokenKind::MinusMinus => UpdateOp::Dec,
@@ -875,13 +883,9 @@ impl<'a> Parser<'a> {
                 Ok(Node::new(ExprKind::Deref(Box::new(expr)), token.pos))
             }
             TokenKind::Amp => {
+                let target_start = self.peek_offset().unwrap_or(self.last_token_end);
                 let expr = self.parse_expr_bp(PREFIX_BINDING_POWER)?;
-                if !is_lvalue(&expr) {
-                    return Err(ParseError::InvalidLvalue {
-                        src: self.lexer.named_source(),
-                        span,
-                    });
-                }
+                self.ensure_lvalue(&expr, target_start)?;
                 Ok(Node::new(ExprKind::AddressOf(Box::new(expr)), token.pos))
             }
             TokenKind::LParen => {
@@ -2316,5 +2320,30 @@ fn void main() {
             ParseError::InvalidLvalue { .. }
         ));
         assert!(parse("test", "fn void main() { int x = a & b; }").is_err());
+    }
+
+    #[test]
+    fn rejects_invalid_assignment_targets_and_accepts_valid_lvalues() {
+        let valid = "fn void main() { self.x = 1; arr[i] = 2; p.x = 3; }";
+        assert!(parse("test", valid).is_ok());
+
+        for (source, expected_target) in [
+            ("fn void main() { 1 = 2; }", "1"),
+            ("fn void main() { a + b = 3; }", "a + b"),
+            ("fn void main() { foo() = 4; }", "foo()"),
+            ("fn void main() { self = x; }", "self"),
+        ] {
+            let err = parse("test", source).unwrap_err();
+            let ParseError::InvalidLvalue { span, .. } = err else {
+                panic!("expected InvalidLvalue for `{source}`, got {err:?}");
+            };
+            let start = span.offset();
+            let end = start + span.len();
+            assert_eq!(
+                &source[start..end],
+                expected_target,
+                "wrong span for `{source}`"
+            );
+        }
     }
 }
