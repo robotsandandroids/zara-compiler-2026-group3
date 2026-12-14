@@ -6,7 +6,7 @@ valuetype Ast
 
 nonterminals Program DeclList Decl StmtList Stmt Block Function ParamsOpt Params Param
 nonterminals Type TypeAlias
-nonterminals VarDecl VarDeclCore Assign AssignCore ExprStmt ReturnStmt
+nonterminals VarDecl VarDeclCore DeclaratorList Declarator Assign AssignCore ExprStmt ReturnStmt
 nonterminals IfStmt WhileStmt DoWhileStmt ForStmt ForInit ForUpdate InitOpt
 nonterminals Expr CmpExpr AddExpr MulExpr Unary Primary ArgsOpt Args
 
@@ -69,7 +69,12 @@ TypeAlias --> ALIAS IDENT:n ASSIGN Type:t SEMI { Ast::TypeAlias { name: n.value.
 
 VarDecl --> VarDeclCore:v SEMI { v.value }
 
-VarDeclCore --> Type:t IDENT:n InitOpt:i { Ast::VarDecl { ty: t.value.into_type(), name: n.value.into_ident(), init: i.value.into_opt_expr() } }
+VarDeclCore --> Type:t DeclaratorList:d { let mut decls = d.value.into_list(); if decls.len() == 1 { if let Ast::Declarator { name, init } = decls.pop().unwrap() { Ast::VarDecl { ty: t.value.into_type(), name, init } } else { unreachable!() } } else { Ast::VarDecls { ty: t.value.into_type(), decls } } }
+
+DeclaratorList --> DeclaratorList:l COMMA Declarator:d { let mut v = l.value.into_list(); v.push(d.value); Ast::List(v) }
+DeclaratorList --> Declarator:d { Ast::List(vec![d.value]) }
+
+Declarator --> IDENT:n InitOpt:i { Ast::Declarator { name: n.value.into_ident(), init: i.value.into_opt_expr() } }
 
 InitOpt --> ASSIGN Expr:e { Ast::OptExpr(Some(Box::new(e.value))) }
 InitOpt --> { Ast::OptExpr(None) }

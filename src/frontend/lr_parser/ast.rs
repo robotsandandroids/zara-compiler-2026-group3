@@ -18,6 +18,14 @@ pub enum Ast {
         name: String,
         init: Option<Box<Ast>>,
     },
+    VarDecls {
+        ty: String,
+        decls: Vec<Ast>,
+    },
+    Declarator {
+        name: String,
+        init: Option<Box<Ast>>,
+    },
     Assign {
         name: String,
         value: Box<Ast>,

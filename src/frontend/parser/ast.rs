@@ -69,6 +69,12 @@ pub struct ImplDecl {
 }
 
 #[derive(Debug, PartialEq)]
+pub struct VarDeclarator {
+    pub name: String,
+    pub init: Option<ExprNode>,
+}
+
+#[derive(Debug, PartialEq)]
 pub enum StmtKind {
     Empty,
     Return(ExprNode),
@@ -76,6 +82,10 @@ pub enum StmtKind {
         ty: Type,
         name: String,
         init: Option<ExprNode>,
+    },
+    VarDecls {
+        ty: Type,
+        decls: Vec<VarDeclarator>,
     },
     TypeAlias {
         name: String,

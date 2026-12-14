@@ -48,9 +48,10 @@ do_while_statement = "do" statement "while" "(" expression ")" ";" ;
 # The loop body can be a block or a single statement.
 for_statement = "for" "(" [ for_init ] ";" [ expression ] ";" [ expression ] ")" statement ;
 for_init = for_var_decl | expression ;
-for_var_decl = type identifier [ "=" expression ] ;
+for_var_decl = type declarator { "," declarator } ;
 
-variable_declaration = type identifier [ "=" expression ] ";" ;
+variable_declaration = type declarator { "," declarator } ";" ;
+declarator = identifier [ "=" expression ] ;
 
 # Expressions: literals, calls, field access, indexing, array literals,
 # arithmetic, assignment, new, dynamic_cast
