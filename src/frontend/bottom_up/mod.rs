@@ -968,6 +968,13 @@ impl<'a> Parser<'a> {
         let left = values.pop().unwrap();
         let pos = left.pos;
         let node = if op_str == "=" {
+            if !is_lvalue(&left) {
+                return Err(ParseError::Message {
+                    message: "invalid assignment target".to_string(),
+                    src: self.lexer.named_source(),
+                    span: (self.lexer.source().len(), 0).into(),
+                });
+            }
             self.record("reduce Expr = Expr -> Assign", "assign");
             Node::new(
                 ExprKind::Assign {
@@ -1304,5 +1311,15 @@ mod tests {
         let output = parse_with_trace("test", source).unwrap();
         assert_eq!(output.ast.len(), 1);
         assert!(parse_with_trace("test", "fn void main() { int p = &1; }").is_err());
+        assert!(parse_with_trace("test", "fn void main() { 1 = 2; }").is_err());
+        assert!(parse_with_trace("test", "fn void main() { a + b = 3; }").is_err());
+        assert!(parse_with_trace("test", "fn void main() { foo() = 4; }").is_err());
+        assert!(
+            parse_with_trace(
+                "test",
+                "fn void main() { self.x = 1; arr[i] = 2; p.x = 3; }"
+            )
+            .is_ok()
+        );
     }
 }
