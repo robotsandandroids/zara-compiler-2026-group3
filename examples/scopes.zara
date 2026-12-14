@@ -1,0 +1,8 @@
+fn int main() {
+    int age = 20;
+    {
+        int score = age+10;
+        writeln("{}", score);
+    }
+    return age;
+}
