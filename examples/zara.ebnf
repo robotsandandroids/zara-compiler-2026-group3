@@ -56,11 +56,14 @@ declarator = identifier [ "=" expression ] ;
 # Expressions: literals, calls, field access, indexing, array literals,
 # arithmetic, assignment, new, dynamic_cast
 expression = assignment ;
-assignment = add_expression [ "=" assignment ] ;
-add_expression = postfix_expression { ( "+" | "-" ) postfix_expression } ;
+assignment = add_expression [ ( "=" | "+=" | "-=" | "*=" | "/=" ) assignment ] ;
+add_expression = unary_expression { ( "+" | "-" ) unary_expression } ;
+unary_expression = ( "+" | "-" | "!" | "++" | "--" ) unary_expression | postfix_expression ;
 postfix_expression = primary { "." identifier
                              | "(" [ argument_list ] ")"
-                             | "[" expression "]" } ;
+                             | "[" expression "]"
+                             | "++"
+                             | "--" } ;
 primary = identifier | integer | string | "self"
         | array_literal
         | "new" identifier "(" [ argument_list ] ")"

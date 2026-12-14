@@ -145,6 +145,19 @@ pub enum ExprKind {
         target: Box<ExprNode>,
         value: Box<ExprNode>,
     },
+    CompoundAssign {
+        op: CompoundAssignOp,
+        target: Box<ExprNode>,
+        value: Box<ExprNode>,
+    },
+    PrefixUpdate {
+        op: UpdateOp,
+        expr: Box<ExprNode>,
+    },
+    PostfixUpdate {
+        op: UpdateOp,
+        expr: Box<ExprNode>,
+    },
     Binary {
         op: BinaryOp,
         left: Box<ExprNode>,
@@ -186,6 +199,21 @@ pub enum BinaryOp {
 
 #[derive(Debug, PartialEq, Clone, Copy)]
 pub enum UnaryOp {
+    Pos,
     Neg,
     Not,
+}
+
+#[derive(Debug, PartialEq, Clone, Copy)]
+pub enum CompoundAssignOp {
+    Add,
+    Sub,
+    Mul,
+    Div,
+}
+
+#[derive(Debug, PartialEq, Clone, Copy)]
+pub enum UpdateOp {
+    Inc,
+    Dec,
 }

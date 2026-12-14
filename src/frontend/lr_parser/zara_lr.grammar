@@ -15,8 +15,8 @@ terminals INT_T FLOAT_T STRING_T VOID_T
 terminals CLASS ARCHETYPE IMPL EXTENDS NEW
 terminals IDENT INT_LIT FLOAT_LIT STRING_LIT
 terminals LPAREN RPAREN LBRACE RBRACE LBRACK RBRACK
-terminals SEMI COMMA DOT ASSIGN
-terminals PLUS MINUS STAR SLASH
+terminals SEMI COMMA DOT ASSIGN PLUSEQ MINUSEQ STAREQ SLASHEQ
+terminals PLUS MINUS STAR SLASH PLUSPLUS MINUSMINUS
 terminals EQEQ NEQ LT LE GT GE NOT AMP ILLEGAL
 
 startsymbol Program
@@ -82,6 +82,10 @@ InitOpt --> { Ast::OptExpr(None) }
 Assign --> AssignCore:a SEMI { a.value }
 
 AssignCore --> IDENT:n ASSIGN Expr:e { Ast::Assign { name: n.value.into_ident(), value: Box::new(e.value) } }
+AssignCore --> IDENT:n PLUSEQ Expr:e { Ast::CompoundAssign { op: "+=".into(), target: Box::new(Ast::Var(n.value.into_ident())), value: Box::new(e.value) } }
+AssignCore --> IDENT:n MINUSEQ Expr:e { Ast::CompoundAssign { op: "-=".into(), target: Box::new(Ast::Var(n.value.into_ident())), value: Box::new(e.value) } }
+AssignCore --> IDENT:n STAREQ Expr:e { Ast::CompoundAssign { op: "*=".into(), target: Box::new(Ast::Var(n.value.into_ident())), value: Box::new(e.value) } }
+AssignCore --> IDENT:n SLASHEQ Expr:e { Ast::CompoundAssign { op: "/=".into(), target: Box::new(Ast::Var(n.value.into_ident())), value: Box::new(e.value) } }
 
 ExprStmt --> Expr:e SEMI { Ast::ExprStmt(Box::new(e.value)) }
 
@@ -101,6 +105,10 @@ ForInit --> AssignCore:a { a.value }
 ForInit --> { Ast::Empty }
 
 ForUpdate --> AssignCore:a { a.value }
+ForUpdate --> PLUSPLUS IDENT:n { Ast::PrefixUpdate { op: "++".into(), expr: Box::new(Ast::Var(n.value.into_ident())) } }
+ForUpdate --> MINUSMINUS IDENT:n { Ast::PrefixUpdate { op: "--".into(), expr: Box::new(Ast::Var(n.value.into_ident())) } }
+ForUpdate --> IDENT:n PLUSPLUS { Ast::PostfixUpdate { op: "++".into(), expr: Box::new(Ast::Var(n.value.into_ident())) } }
+ForUpdate --> IDENT:n MINUSMINUS { Ast::PostfixUpdate { op: "--".into(), expr: Box::new(Ast::Var(n.value.into_ident())) } }
 ForUpdate --> { Ast::Empty }
 
 Expr --> CmpExpr:e { e.value }
@@ -121,8 +129,11 @@ MulExpr --> MulExpr:l STAR Unary:r { Ast::Binary { op: "*".into(), left: Box::ne
 MulExpr --> MulExpr:l SLASH Unary:r { Ast::Binary { op: "/".into(), left: Box::new(l.value), right: Box::new(r.value) } }
 MulExpr --> Unary:e { e.value }
 
+Unary --> PLUS Unary:e { Ast::Unary { op: "+".into(), expr: Box::new(e.value) } }
 Unary --> MINUS Unary:e { Ast::Unary { op: "-".into(), expr: Box::new(e.value) } }
 Unary --> NOT Unary:e { Ast::Unary { op: "!".into(), expr: Box::new(e.value) } }
+Unary --> PLUSPLUS Unary:e { Ast::PrefixUpdate { op: "++".into(), expr: Box::new(e.value) } }
+Unary --> MINUSMINUS Unary:e { Ast::PrefixUpdate { op: "--".into(), expr: Box::new(e.value) } }
 Unary --> Primary:e { e.value }
 
 Primary --> INT_LIT:i { i.value }
@@ -132,6 +143,8 @@ Primary --> IDENT:n { Ast::Var(n.value.into_ident()) }
 Primary --> LPAREN Expr:e RPAREN { e.value }
 Primary --> IDENT:n LPAREN ArgsOpt:a RPAREN { Ast::Call { callee: Box::new(Ast::Var(n.value.into_ident())), args: a.value.into_list() } }
 Primary --> Primary:o DOT IDENT:f { Ast::Field { object: Box::new(o.value), name: f.value.into_ident() } }
+Primary --> Primary:p PLUSPLUS { Ast::PostfixUpdate { op: "++".into(), expr: Box::new(p.value) } }
+Primary --> Primary:p MINUSMINUS { Ast::PostfixUpdate { op: "--".into(), expr: Box::new(p.value) } }
 
 ArgsOpt --> Args:a { a.value }
 ArgsOpt --> { Ast::List(Vec::new()) }

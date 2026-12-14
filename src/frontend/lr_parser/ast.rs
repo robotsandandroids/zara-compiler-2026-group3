@@ -30,6 +30,19 @@ pub enum Ast {
         name: String,
         value: Box<Ast>,
     },
+    CompoundAssign {
+        op: String,
+        target: Box<Ast>,
+        value: Box<Ast>,
+    },
+    PrefixUpdate {
+        op: String,
+        expr: Box<Ast>,
+    },
+    PostfixUpdate {
+        op: String,
+        expr: Box<Ast>,
+    },
     ExprStmt(Box<Ast>),
     If {
         cond: Box<Ast>,
