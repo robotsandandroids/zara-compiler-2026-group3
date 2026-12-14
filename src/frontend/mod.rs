@@ -42,6 +42,24 @@ fn void main() {
     }
 
     #[test]
+    fn parsers_share_the_same_ast_for_multiple_declarators() {
+        let source = r#"
+fn void main() {
+    int a, b = 2, c;
+    for (int i = 0, j = 1; i < 3; i = i + 1) {
+        writeln(i + j);
+    }
+}
+"#;
+        let rd = parser::parse("test", source).unwrap();
+        let lr = lr_parser::parse("test", source).unwrap();
+        let bu = bottom_up::parse_with_trace("test", source).unwrap().ast;
+
+        assert_eq!(without_locations(&rd), without_locations(&lr));
+        assert_eq!(rd, bu);
+    }
+
+    #[test]
     fn parsers_share_the_same_entry_point_shape() {
         // Both parsers accept a source name and text and return a `Program`.
         let source = "fn void main() { return 0; }";

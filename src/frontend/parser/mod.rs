@@ -4,6 +4,7 @@ use crate::frontend::lexer::{LexError, Lexer, token::Token, token::TokenKind};
 use crate::frontend::parser::ast::{
     ArchetypeDecl, BinaryOp, ClassDecl, DeclKind, DeclNode, ExprKind, ExprNode, FieldDecl,
     FunctionDecl, FunctionNode, ImplDecl, Node, Param, Program, StmtKind, StmtNode, Type, UnaryOp,
+    VarDeclarator,
 };
 use miette::{Diagnostic, NamedSource, SourceSpan};
 use std::collections::VecDeque;
@@ -400,17 +401,37 @@ impl<'a> Parser<'a> {
     fn parse_var_decl(&mut self) -> Result<StmtNode, ParseError> {
         let pos = self.peek_pos().ok_or_else(|| self.unexpected_eof())?;
         let ty = self.parse_type()?;
-        let name = self.expect_ident()?;
+        let mut decls = Vec::new();
 
-        let init = if self.peek_kind() == Some(TokenKind::Equal) {
-            self.next_token();
-            Some(self.parse_expr()?)
-        } else {
-            None
-        };
+        loop {
+            let name = self.expect_ident()?;
+            let init = if self.peek_kind() == Some(TokenKind::Equal) {
+                self.next_token();
+                Some(self.parse_expr()?)
+            } else {
+                None
+            };
+            decls.push(VarDeclarator { name, init });
+
+            if self.peek_kind() == Some(TokenKind::Comma) {
+                self.next_token();
+            } else {
+                break;
+            }
+        }
 
         self.expect(TokenKind::SemiColon)?;
-        Ok(Node::new(StmtKind::VarDecl { ty, name, init }, pos))
+        let kind = if decls.len() == 1 {
+            let decl = decls.pop().expect("single declarator");
+            StmtKind::VarDecl {
+                ty,
+                name: decl.name,
+                init: decl.init,
+            }
+        } else {
+            StmtKind::VarDecls { ty, decls }
+        };
+        Ok(Node::new(kind, pos))
     }
 
     fn parse_type_alias_parts(&mut self) -> Result<(Location, String, Type), ParseError> {
@@ -1861,5 +1882,76 @@ mod tests {
                 "wrong span for `{source}`"
             );
         }
+    }
+
+    #[test]
+    fn parse_multiple_declarators_in_var_decl() {
+        let test_str = "int a, b = 2, c;";
+        let mut parser = Parser::new(Lexer::new("test", test_str));
+        let nodes = parser.parse();
+        assert_eq!(
+            nodes[0],
+            ast(
+                StmtKind::VarDecls {
+                    ty: Type::Int,
+                    decls: vec![
+                        VarDeclarator {
+                            name: "a".to_string(),
+                            init: None,
+                        },
+                        VarDeclarator {
+                            name: "b".to_string(),
+                            init: Some(ast(IntLit(2), loc(1, 12))),
+                        },
+                        VarDeclarator {
+                            name: "c".to_string(),
+                            init: None,
+                        },
+                    ],
+                },
+                loc(1, 1),
+            )
+        );
+    }
+
+    #[test]
+    fn parse_multiple_declarators_in_for_init() {
+        let test_str = "for (int i = 0, j = 1; i < 10; i = i + 1) {}";
+        let mut parser = Parser::new(Lexer::new("test", test_str));
+        let nodes = parser.parse();
+        let StmtKind::For {
+            init: Some(init), ..
+        } = &nodes[0].kind
+        else {
+            panic!("expected For with init, got {:?}", nodes[0].kind);
+        };
+        assert_eq!(
+            init.kind,
+            StmtKind::VarDecls {
+                ty: Type::Int,
+                decls: vec![
+                    VarDeclarator {
+                        name: "i".to_string(),
+                        init: Some(ast(IntLit(0), loc(1, 14))),
+                    },
+                    VarDeclarator {
+                        name: "j".to_string(),
+                        init: Some(ast(IntLit(1), loc(1, 21))),
+                    },
+                ],
+            }
+        );
+    }
+
+    #[test]
+    fn rejects_trailing_comma_in_var_decl() {
+        assert!(parse("test", "fn void main() { int a, ; }").is_err());
+        assert!(
+            parse(
+                "test",
+                "fn void main() { for (int i = 0, ; i < 10; i = i + 1) {} }"
+            )
+            .is_err()
+        );
     }
 }
