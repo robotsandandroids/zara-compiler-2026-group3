@@ -2,6 +2,7 @@ use crate::frontend::lexer::{LexError, Lexer, token::Token, token::TokenKind};
 use crate::frontend::parser::ast::{
     ArchetypeDecl, BinaryOp, ClassDecl, DeclKind, DeclNode, ExprKind, ExprNode, FieldDecl,
     FunctionDecl, FunctionNode, ImplDecl, Node, Param, Program, StmtKind, StmtNode, Type, UnaryOp,
+    VarDeclarator,
 };
 use miette::{Diagnostic, NamedSource, SourceSpan};
 use std::collections::VecDeque;
@@ -576,7 +577,7 @@ impl<'a> Parser<'a> {
         matches!(self.peek_kind_at(i), Some(TokenKind::Ident(_)))
             && matches!(
                 self.peek_kind_at(i + 1),
-                Some(TokenKind::SemiColon | TokenKind::Equal)
+                Some(TokenKind::SemiColon | TokenKind::Equal | TokenKind::Comma)
             )
     }
 
@@ -635,16 +636,40 @@ impl<'a> Parser<'a> {
     fn parse_var_decl(&mut self) -> Result<StmtNode, ParseError> {
         let pos = self.peek_pos().unwrap_or(Location { row: 0, col: 0 });
         let ty = self.parse_type()?;
-        let name = self.expect_ident()?;
-        let init = if matches!(self.peek_kind(), Some(TokenKind::Equal)) {
-            self.next_token();
-            Some(self.parse_expression()?)
-        } else {
-            None
-        };
+        let mut decls = Vec::new();
+
+        loop {
+            let name = self.expect_ident()?;
+            let init = if matches!(self.peek_kind(), Some(TokenKind::Equal)) {
+                self.next_token();
+                Some(self.parse_expression()?)
+            } else {
+                None
+            };
+            decls.push(VarDeclarator { name, init });
+
+            if matches!(self.peek_kind(), Some(TokenKind::Comma)) {
+                self.next_token();
+            } else {
+                break;
+            }
+        }
+
         self.expect(TokenKind::SemiColon)?;
-        self.record("reduce Type ident (= Expr)? ; -> VarDecl", &name);
-        Ok(Node::new(StmtKind::VarDecl { ty, name, init }, pos))
+        let kind = if decls.len() == 1 {
+            let decl = decls.pop().expect("single declarator");
+            self.record("reduce Type ident (= Expr)? ; -> VarDecl", &decl.name);
+            StmtKind::VarDecl {
+                ty,
+                name: decl.name,
+                init: decl.init,
+            }
+        } else {
+            let names: Vec<_> = decls.iter().map(|d| d.name.as_str()).collect();
+            self.record("reduce Type Declarators ; -> VarDecls", names.join(", "));
+            StmtKind::VarDecls { ty, decls }
+        };
+        Ok(Node::new(kind, pos))
     }
 
     fn parse_return(&mut self) -> Result<StmtNode, ParseError> {
@@ -1117,5 +1142,18 @@ fn summarize_expr(e: &ExprNode) -> String {
         ExprKind::New { class, .. } => format!("new {class}"),
         ExprKind::DynamicCast(_) => "dynamic_cast".into(),
         ExprKind::Unary { .. } => "(-…)".into(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_multiple_declarators_in_stmt_and_for_init() {
+        let source = "fn void main() { int a, b = 2; for (int i = 0, j = 0; i < 3; i = i + 1) {} }";
+        let output = parse_with_trace("test", source).unwrap();
+        assert_eq!(output.ast.len(), 1);
+        assert!(parse_with_trace("test", "fn void main() { int a, ; }").is_err());
     }
 }

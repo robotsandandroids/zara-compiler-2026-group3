@@ -112,4 +112,12 @@ mod tests {
         assert!(matches!(program[0].kind, DeclKind::TypeAlias { .. }));
         assert!(matches!(program[1].kind, DeclKind::Function(_)));
     }
+
+    #[test]
+    fn parses_multiple_declarators_in_stmt_and_for_init() {
+        let source = "fn void main() { int a, b = 2; for (int i = 0, j = 0; i < 3; i = i + 1) {} }";
+        let program = parse("test", source).unwrap();
+        assert_eq!(program.len(), 1);
+        assert!(parse("test", "fn void main() { int a, ; }").is_err());
+    }
 }

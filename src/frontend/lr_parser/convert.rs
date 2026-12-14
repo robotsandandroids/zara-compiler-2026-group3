@@ -11,7 +11,7 @@
 use crate::frontend::lr_parser::ast::Ast;
 use crate::frontend::parser::ast::{
     BinaryOp, DeclKind, DeclNode, ExprKind, ExprNode, FunctionDecl, Node, Param, Program, StmtKind,
-    StmtNode, Type, UnaryOp,
+    StmtNode, Type, UnaryOp, VarDeclarator,
 };
 use thiserror::Error;
 use utils::Location;
@@ -102,6 +102,19 @@ fn to_stmt(ast: Ast) -> Result<StmtNode, ConvertError> {
             name,
             init: init.map(|expr| to_expr(*expr)).transpose()?,
         })),
+        Ast::VarDecls { ty, decls } => Ok(node(StmtKind::VarDecls {
+            ty: to_type(&ty),
+            decls: decls
+                .into_iter()
+                .map(|decl| match decl {
+                    Ast::Declarator { name, init } => Ok(VarDeclarator {
+                        name,
+                        init: init.map(|expr| to_expr(*expr)).transpose()?,
+                    }),
+                    other => Err(ConvertError::unexpected("a variable declarator", other)),
+                })
+                .collect::<Result<Vec<_>, _>>()?,
+        })),
         Ast::Assign { name, value } => Ok(node(StmtKind::Expr(node(ExprKind::Assign {
             target: Box::new(node(ExprKind::Variable(name))),
             value: Box::new(to_expr(*value)?),
@@ -146,7 +159,9 @@ fn to_stmt(ast: Ast) -> Result<StmtNode, ConvertError> {
 fn to_for_init(ast: Ast) -> Result<Option<Box<StmtNode>>, ConvertError> {
     match ast {
         Ast::Empty => Ok(None),
-        ast @ (Ast::VarDecl { .. } | Ast::Assign { .. }) => Ok(Some(Box::new(to_stmt(ast)?))),
+        ast @ (Ast::VarDecl { .. } | Ast::VarDecls { .. } | Ast::Assign { .. }) => {
+            Ok(Some(Box::new(to_stmt(ast)?)))
+        }
         other => Err(ConvertError::unexpected("a for-loop initializer", other)),
     }
 }
