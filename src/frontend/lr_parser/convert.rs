@@ -119,6 +119,10 @@ fn to_stmt(ast: Ast) -> Result<StmtNode, ConvertError> {
             target: Box::new(node(ExprKind::Variable(name))),
             value: Box::new(to_expr(*value)?),
         })))),
+        Ast::AssignExpr { target, value } => Ok(node(StmtKind::Expr(node(ExprKind::Assign {
+            target: Box::new(to_expr(*target)?),
+            value: Box::new(to_expr(*value)?),
+        })))),
         ast @ (Ast::CompoundAssign { .. }
         | Ast::PrefixUpdate { .. }
         | Ast::PostfixUpdate { .. }) => Ok(node(StmtKind::Expr(to_expr(ast)?))),
@@ -165,6 +169,7 @@ fn to_for_init(ast: Ast) -> Result<Option<Box<StmtNode>>, ConvertError> {
         ast @ (Ast::VarDecl { .. }
         | Ast::VarDecls { .. }
         | Ast::Assign { .. }
+        | Ast::AssignExpr { .. }
         | Ast::CompoundAssign { .. }
         | Ast::PrefixUpdate { .. }
         | Ast::PostfixUpdate { .. }) => Ok(Some(Box::new(to_stmt(ast)?))),
@@ -176,6 +181,7 @@ fn to_for_update(ast: Ast) -> Result<Option<ExprNode>, ConvertError> {
     match ast {
         Ast::Empty => Ok(None),
         ast @ (Ast::Assign { .. }
+        | Ast::AssignExpr { .. }
         | Ast::CompoundAssign { .. }
         | Ast::PrefixUpdate { .. }
         | Ast::PostfixUpdate { .. }) => Ok(Some(to_expr(ast)?)),
@@ -213,10 +219,31 @@ fn to_expr(ast: Ast) -> Result<ExprNode, ConvertError> {
             op: to_unary_op(&op)?,
             expr: Box::new(to_expr(*expr)?),
         })),
+        Ast::Deref(expr) => Ok(node(ExprKind::Deref(Box::new(to_expr(*expr)?)))),
+        Ast::AddressOf(expr) => {
+            let expr = to_expr(*expr)?;
+            if !is_lvalue(&expr) {
+                return Err(ConvertError::unexpected(
+                    "an addressable lvalue",
+                    Ast::Empty,
+                ));
+            }
+            Ok(node(ExprKind::AddressOf(Box::new(expr))))
+        }
         Ast::Assign { name, value } => Ok(node(ExprKind::Assign {
             target: Box::new(node(ExprKind::Variable(name))),
             value: Box::new(to_expr(*value)?),
         })),
+        Ast::AssignExpr { target, value } => {
+            let target = to_expr(*target)?;
+            if !is_lvalue(&target) {
+                return Err(ConvertError::unexpected("an assignable lvalue", Ast::Empty));
+            }
+            Ok(node(ExprKind::Assign {
+                target: Box::new(target),
+                value: Box::new(to_expr(*value)?),
+            }))
+        }
         Ast::CompoundAssign { op, target, value } => {
             let target = to_expr(*target)?;
             if !is_lvalue(&target) {
@@ -253,6 +280,9 @@ fn to_expr(ast: Ast) -> Result<ExprNode, ConvertError> {
 }
 
 fn to_type(name: &str) -> Type {
+    if let Some(inner) = name.strip_suffix('*') {
+        return Type::Pointer(Box::new(to_type(inner)));
+    }
     match name {
         "void" => Type::Void,
         "int" => Type::Int,
@@ -308,6 +338,9 @@ fn to_update_op(op: &str) -> Result<UpdateOp, ConvertError> {
 fn is_lvalue(expr: &ExprNode) -> bool {
     matches!(
         expr.kind,
-        ExprKind::Variable(_) | ExprKind::Field { .. } | ExprKind::Index { .. }
+        ExprKind::Variable(_)
+            | ExprKind::Field { .. }
+            | ExprKind::Index { .. }
+            | ExprKind::Deref(_)
     )
 }

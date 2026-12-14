@@ -142,4 +142,19 @@ fn void main() {
         assert_eq!(program.len(), 1);
         assert!(parse("test", "fn void main() { int a, ; }").is_err());
     }
+
+    #[test]
+    fn parses_pointer_deref_and_address_of() {
+        let source = r#"
+fn void main() {
+    int p = &x;
+    *d = 1;
+    int y = *a * *b;
+}
+"#;
+        let program = parse("test", source).unwrap();
+        assert_eq!(program.len(), 1);
+        assert!(parse("test", "fn void main() { int p = &1; }").is_err());
+        assert!(parse("test", "fn void main() { int p = a & b; }").is_err());
+    }
 }

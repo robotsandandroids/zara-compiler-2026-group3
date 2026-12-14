@@ -870,6 +870,20 @@ impl<'a> Parser<'a> {
                     token.pos,
                 ))
             }
+            TokenKind::Star => {
+                let expr = self.parse_expr_bp(PREFIX_BINDING_POWER)?;
+                Ok(Node::new(ExprKind::Deref(Box::new(expr)), token.pos))
+            }
+            TokenKind::Amp => {
+                let expr = self.parse_expr_bp(PREFIX_BINDING_POWER)?;
+                if !is_lvalue(&expr) {
+                    return Err(ParseError::InvalidLvalue {
+                        src: self.lexer.named_source(),
+                        span,
+                    });
+                }
+                Ok(Node::new(ExprKind::AddressOf(Box::new(expr)), token.pos))
+            }
             TokenKind::LParen => {
                 let expr = self.parse_expr_bp(0)?;
                 self.expect(TokenKind::RParen)?;
@@ -920,7 +934,10 @@ impl<'a> Parser<'a> {
 fn is_lvalue(expr: &ExprNode) -> bool {
     matches!(
         expr.kind,
-        ExprKind::Variable(_) | ExprKind::Field { .. } | ExprKind::Index { .. }
+        ExprKind::Variable(_)
+            | ExprKind::Field { .. }
+            | ExprKind::Index { .. }
+            | ExprKind::Deref(_)
     )
 }
 
@@ -2223,5 +2240,81 @@ fn void main() {
             )
             .is_err()
         );
+    }
+
+    #[test]
+    fn parse_pointer_deref_and_address_of() {
+        let source = r#"
+fn void main() {
+    Dog *d = &x;
+    *d = 1;
+    int y = *a * *b;
+    (*d)++;
+    *d += 2;
+}
+"#;
+        let program = parse("test", source).unwrap();
+        let DeclKind::Function(func) = &program[0].kind else {
+            panic!("expected function");
+        };
+        let Some(body) = &func.body else {
+            panic!("expected body");
+        };
+        let StmtKind::Block(stmts) = &body.kind else {
+            panic!("expected block");
+        };
+
+        assert!(matches!(
+            &stmts[0].kind,
+            StmtKind::VarDecl {
+                ty: Type::Pointer(_),
+                init: Some(ExprNode {
+                    kind: AddressOf(_),
+                    ..
+                }),
+                ..
+            }
+        ));
+        assert!(matches!(
+            &stmts[1].kind,
+            StmtKind::Expr(ExprNode {
+                kind: ExprKind::Assign { target, .. },
+                ..
+            }) if matches!(target.kind, Deref(_))
+        ));
+        assert!(matches!(
+            &stmts[2].kind,
+            StmtKind::VarDecl {
+                init: Some(ExprNode {
+                    kind: Binary { op: BinaryOp::Mul, left, right },
+                    ..
+                }),
+                ..
+            } if matches!(left.kind, Deref(_)) && matches!(right.kind, Deref(_))
+        ));
+        assert!(matches!(
+            &stmts[3].kind,
+            StmtKind::Expr(ExprNode {
+                kind: PostfixUpdate { op: UpdateOp::Inc, expr },
+                ..
+            }) if matches!(expr.kind, Deref(_))
+        ));
+        assert!(matches!(
+            &stmts[4].kind,
+            StmtKind::Expr(ExprNode {
+                kind: CompoundAssign { op: CompoundAssignOp::Add, target, .. },
+                ..
+            }) if matches!(target.kind, Deref(_))
+        ));
+
+        assert!(matches!(
+            parse("test", "fn void main() { int x = &1; }").unwrap_err(),
+            ParseError::InvalidLvalue { .. }
+        ));
+        assert!(matches!(
+            parse("test", "fn void main() { &x = 1; }").unwrap_err(),
+            ParseError::InvalidLvalue { .. }
+        ));
+        assert!(parse("test", "fn void main() { int x = a & b; }").is_err());
     }
 }
