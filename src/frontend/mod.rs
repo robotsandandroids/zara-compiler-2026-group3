@@ -94,4 +94,21 @@ fn void main() {
 
         assert_eq!(rd.len(), lr.len());
     }
+
+    #[test]
+    fn parsers_share_the_same_ast_for_deref_and_address_of() {
+        let source = r#"
+fn void main() {
+    int p = &x;
+    *d = 1;
+    int y = *a * *b;
+}
+"#;
+        let rd = parser::parse("test", source).unwrap();
+        let lr = lr_parser::parse("test", source).unwrap();
+        let bu = bottom_up::parse_with_trace("test", source).unwrap().ast;
+
+        assert_eq!(without_locations(&rd), without_locations(&lr));
+        assert_eq!(rd, bu);
+    }
 }

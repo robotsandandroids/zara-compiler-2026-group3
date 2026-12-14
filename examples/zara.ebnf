@@ -58,7 +58,7 @@ declarator = identifier [ "=" expression ] ;
 expression = assignment ;
 assignment = add_expression [ ( "=" | "+=" | "-=" | "*=" | "/=" ) assignment ] ;
 add_expression = unary_expression { ( "+" | "-" ) unary_expression } ;
-unary_expression = ( "+" | "-" | "!" | "++" | "--" ) unary_expression | postfix_expression ;
+unary_expression = ( "+" | "-" | "!" | "++" | "--" | "*" | "&" ) unary_expression | postfix_expression ;
 postfix_expression = primary { "." identifier
                              | "(" [ argument_list ] ")"
                              | "[" expression "]"

@@ -82,6 +82,7 @@ InitOpt --> { Ast::OptExpr(None) }
 Assign --> AssignCore:a SEMI { a.value }
 
 AssignCore --> IDENT:n ASSIGN Expr:e { Ast::Assign { name: n.value.into_ident(), value: Box::new(e.value) } }
+AssignCore --> STAR Unary:t ASSIGN Expr:e { Ast::AssignExpr { target: Box::new(Ast::Deref(Box::new(t.value))), value: Box::new(e.value) } }
 AssignCore --> IDENT:n PLUSEQ Expr:e { Ast::CompoundAssign { op: "+=".into(), target: Box::new(Ast::Var(n.value.into_ident())), value: Box::new(e.value) } }
 AssignCore --> IDENT:n MINUSEQ Expr:e { Ast::CompoundAssign { op: "-=".into(), target: Box::new(Ast::Var(n.value.into_ident())), value: Box::new(e.value) } }
 AssignCore --> IDENT:n STAREQ Expr:e { Ast::CompoundAssign { op: "*=".into(), target: Box::new(Ast::Var(n.value.into_ident())), value: Box::new(e.value) } }
@@ -134,6 +135,8 @@ Unary --> MINUS Unary:e { Ast::Unary { op: "-".into(), expr: Box::new(e.value) }
 Unary --> NOT Unary:e { Ast::Unary { op: "!".into(), expr: Box::new(e.value) } }
 Unary --> PLUSPLUS Unary:e { Ast::PrefixUpdate { op: "++".into(), expr: Box::new(e.value) } }
 Unary --> MINUSMINUS Unary:e { Ast::PrefixUpdate { op: "--".into(), expr: Box::new(e.value) } }
+Unary --> STAR Unary:e { Ast::Deref(Box::new(e.value)) }
+Unary --> AMP Unary:e { Ast::AddressOf(Box::new(e.value)) }
 Unary --> Primary:e { e.value }
 
 Primary --> INT_LIT:i { i.value }

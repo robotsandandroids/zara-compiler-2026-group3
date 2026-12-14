@@ -814,6 +814,8 @@ impl<'a> Parser<'a> {
                             | TokenKind::Minus
                             | TokenKind::PlusPlus
                             | TokenKind::MinusMinus
+                            | TokenKind::Star
+                            | TokenKind::Amp
                     )
                 ) {
                     let tok = self.next_token().unwrap();
@@ -838,6 +840,21 @@ impl<'a> Parser<'a> {
                                 },
                                 tok.pos,
                             )
+                        }
+                        TokenKind::Star => {
+                            self.record("reduce * Primary -> Deref", "deref");
+                            Node::new(ExprKind::Deref(Box::new(operand)), tok.pos)
+                        }
+                        TokenKind::Amp => {
+                            if !is_lvalue(&operand) {
+                                return Err(ParseError::Message {
+                                    message: "invalid address-of target".to_string(),
+                                    src: self.lexer.named_source(),
+                                    span: (tok.offset, tok.end_offset - tok.offset).into(),
+                                });
+                            }
+                            self.record("reduce & Primary -> AddressOf", "addr");
+                            Node::new(ExprKind::AddressOf(Box::new(operand)), tok.pos)
                         }
                         TokenKind::PlusPlus | TokenKind::MinusMinus => {
                             if !is_lvalue(&operand) {
@@ -1242,6 +1259,8 @@ fn summarize_expr(e: &ExprNode) -> String {
         ExprKind::Index { .. } => "index[]".into(),
         ExprKind::New { class, .. } => format!("new {class}"),
         ExprKind::DynamicCast(_) => "dynamic_cast".into(),
+        ExprKind::Deref(_) => "(*…)".into(),
+        ExprKind::AddressOf(_) => "(&…)".into(),
         ExprKind::Unary { .. } => "(-…)".into(),
     }
 }
@@ -1249,7 +1268,10 @@ fn summarize_expr(e: &ExprNode) -> String {
 fn is_lvalue(expr: &ExprNode) -> bool {
     matches!(
         expr.kind,
-        ExprKind::Variable(_) | ExprKind::Field { .. } | ExprKind::Index { .. }
+        ExprKind::Variable(_)
+            | ExprKind::Field { .. }
+            | ExprKind::Index { .. }
+            | ExprKind::Deref(_)
     )
 }
 
@@ -1274,5 +1296,13 @@ mod tests {
         let output = parse_with_trace("test", source).unwrap();
         assert_eq!(output.ast.len(), 1);
         assert!(parse_with_trace("test", "fn void main() { int a, ; }").is_err());
+    }
+
+    #[test]
+    fn parses_pointer_deref_and_address_of() {
+        let source = "fn void main() { Dog *d = &x; *d = 1; int y = *a * *b; }";
+        let output = parse_with_trace("test", source).unwrap();
+        assert_eq!(output.ast.len(), 1);
+        assert!(parse_with_trace("test", "fn void main() { int p = &1; }").is_err());
     }
 }

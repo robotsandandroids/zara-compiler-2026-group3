@@ -134,6 +134,8 @@ pub enum ExprKind {
         args: Vec<ExprNode>,
     },
     DynamicCast(Box<ExprNode>),
+    Deref(Box<ExprNode>),
+    AddressOf(Box<ExprNode>),
     /// An array index expression such as `numbers[0]`.
     Index {
         array: Box<ExprNode>,

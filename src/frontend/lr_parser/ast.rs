@@ -30,6 +30,10 @@ pub enum Ast {
         name: String,
         value: Box<Ast>,
     },
+    AssignExpr {
+        target: Box<Ast>,
+        value: Box<Ast>,
+    },
     CompoundAssign {
         op: String,
         target: Box<Ast>,
@@ -84,6 +88,8 @@ pub enum Ast {
         op: String,
         expr: Box<Ast>,
     },
+    Deref(Box<Ast>),
+    AddressOf(Box<Ast>),
     Call {
         callee: Box<Ast>,
         args: Vec<Ast>,
