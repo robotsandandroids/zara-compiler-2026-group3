@@ -1,6 +1,0 @@
-fn int main() {
-    if(5>10) {
-        int score = 100;
-    }
-    return score;
-}
