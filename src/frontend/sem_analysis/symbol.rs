@@ -21,7 +21,7 @@ pub enum Value {
 }
 
 //associated value for the stored info
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct SymbolInfo {
     pub kind: Symbol,
     pub data_type: Type,
