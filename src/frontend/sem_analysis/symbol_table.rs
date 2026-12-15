@@ -2,6 +2,7 @@ use super::symbol::SymbolInfo;
 use std::collections::HashMap;
 use std::collections::hash_map::Entry;
 
+#[derive(Debug, PartialEq, Clone)]
 pub struct SymbolTable {
     symbols: HashMap<String, SymbolInfo>,
 }
