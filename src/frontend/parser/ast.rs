@@ -69,6 +69,12 @@ pub struct ImplDecl {
 }
 
 #[derive(Debug, PartialEq)]
+pub struct VarDeclarator {
+    pub name: String,
+    pub init: Option<ExprNode>,
+}
+
+#[derive(Debug, PartialEq)]
 pub enum StmtKind {
     Empty,
     Return(ExprNode),
@@ -76,6 +82,10 @@ pub enum StmtKind {
         ty: Type,
         name: String,
         init: Option<ExprNode>,
+    },
+    VarDecls {
+        ty: Type,
+        decls: Vec<VarDeclarator>,
     },
     TypeAlias {
         name: String,
@@ -124,6 +134,8 @@ pub enum ExprKind {
         args: Vec<ExprNode>,
     },
     DynamicCast(Box<ExprNode>),
+    Deref(Box<ExprNode>),
+    AddressOf(Box<ExprNode>),
     /// An array index expression such as `numbers[0]`.
     Index {
         array: Box<ExprNode>,
@@ -134,6 +146,19 @@ pub enum ExprKind {
     Assign {
         target: Box<ExprNode>,
         value: Box<ExprNode>,
+    },
+    CompoundAssign {
+        op: CompoundAssignOp,
+        target: Box<ExprNode>,
+        value: Box<ExprNode>,
+    },
+    PrefixUpdate {
+        op: UpdateOp,
+        expr: Box<ExprNode>,
+    },
+    PostfixUpdate {
+        op: UpdateOp,
+        expr: Box<ExprNode>,
     },
     Binary {
         op: BinaryOp,
@@ -176,6 +201,21 @@ pub enum BinaryOp {
 
 #[derive(Debug, PartialEq, Clone, Copy)]
 pub enum UnaryOp {
+    Pos,
     Neg,
     Not,
+}
+
+#[derive(Debug, PartialEq, Clone, Copy)]
+pub enum CompoundAssignOp {
+    Add,
+    Sub,
+    Mul,
+    Div,
+}
+
+#[derive(Debug, PartialEq, Clone, Copy)]
+pub enum UpdateOp {
+    Inc,
+    Dec,
 }

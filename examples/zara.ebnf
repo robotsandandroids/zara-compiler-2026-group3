@@ -48,21 +48,27 @@ do_while_statement = "do" statement "while" "(" expression ")" ";" ;
 # The loop body can be a block or a single statement.
 for_statement = "for" "(" [ for_init ] ";" [ expression ] ";" [ expression ] ")" statement ;
 for_init = for_var_decl | expression ;
-for_var_decl = type identifier [ "=" expression ] ;
+for_var_decl = type declarator { "," declarator } ;
 
-variable_declaration = type identifier [ "=" expression ] ";" ;
+variable_declaration = type declarator { "," declarator } ";" ;
+declarator = identifier [ "=" expression ] ;
 
 # Expressions: literals, calls, field access, indexing, array literals,
 # arithmetic, assignment, new, dynamic_cast
-expression = assignment ;
-# accepting comparisons for the loops
-assignment = equality_expression [ "=" assignment ] ;
+expression = assignment_expression ;
+
+#assignment has the lowest precedence
+assignment_expression = equality_expression [ ( "=" | "+=" | "-=" | "*=" | "/=" ) assignment_expression ] ;
 equality_expression = relational_expression { ("==" | "!=") relational_expression } ;
-relational_expression = add_expression { ("<=" | ">=" | "<" | ">") add_expression } ;
-add_expression = postfix_expression { ( "+" | "-" ) postfix_expression } ;
+relational_expression = additive_expression { ("<=" | ">=" | "<" | ">") additive_expression } ;
+additive_expression = multiplicative_expression { ( "+" | "-" ) multiplicative_expression } ;
+multiplicative_expression = unary_expression { ( "*" | "/" ) unary_expression } ;
+unary_expression = ( "+" | "-" | "!" | "++" | "--" | "*" | "&" ) unary_expression | postfix_expression ;
 postfix_expression = primary { "." identifier
                              | "(" [ argument_list ] ")"
-                             | "[" expression "]" } ;
+                             | "[" expression "]"
+                             | "++"
+                             | "--" } ;
 primary = identifier | integer | string | "self"
         | array_literal
         | "new" identifier "(" [ argument_list ] ")"
