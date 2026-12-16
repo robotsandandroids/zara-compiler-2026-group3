@@ -105,6 +105,34 @@ mod tests {
     }
 
     #[test]
+    fn parses_break_and_continue() {
+        use crate::frontend::parser::ast::{DeclKind, StmtKind};
+
+        let program = parse(
+            "test",
+            "fn void main() { while (1) { break; } do { continue; } while (1); for (; 1; ) { break; } }",
+        )
+        .unwrap();
+        let DeclKind::Function(function) = &program[0].kind else {
+            panic!("expected a function");
+        };
+        let body = function.body.as_ref().expect("function body");
+        let StmtKind::Block(statements) = &body.kind else {
+            panic!("expected a block");
+        };
+        assert!(matches!(
+            &statements[0].kind,
+            StmtKind::While { body, .. }
+                if matches!(&body.kind, StmtKind::Block(inner) if matches!(inner[0].kind, StmtKind::Break))
+        ));
+        assert!(matches!(
+            &statements[1].kind,
+            StmtKind::DoWhile { body, .. }
+                if matches!(&body.kind, StmtKind::Block(inner) if matches!(inner[0].kind, StmtKind::Continue))
+        ));
+    }
+
+    #[test]
     fn parses_bool_type_and_literals() {
         use crate::frontend::parser::ast::{ExprKind, StmtKind, Type};
 

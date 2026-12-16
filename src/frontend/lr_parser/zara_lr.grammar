@@ -10,7 +10,7 @@ nonterminals VarDecl VarDeclCore DeclaratorList Declarator Assign AssignCore Exp
 nonterminals IfStmt WhileStmt DoWhileStmt ForStmt ForInit ForUpdate InitOpt
 nonterminals Expr CmpExpr AddExpr MulExpr Unary Primary ArgsOpt Args
 
-terminals IF ELSE WHILE DO FOR RETURN FN ALIAS
+terminals IF ELSE WHILE DO FOR RETURN BREAK CONTINUE FN ALIAS
 terminals INT_T FLOAT_T STRING_T BOOL_T VOID_T
 terminals CLASS ARCHETYPE IMPL EXTENDS NEW
 terminals IDENT INT_LIT FLOAT_LIT STRING_LIT TRUE FALSE
@@ -52,6 +52,8 @@ Stmt --> VarDecl:v { v.value }
 Stmt --> Assign:a { a.value }
 Stmt --> ExprStmt:e { e.value }
 Stmt --> ReturnStmt:r { r.value }
+Stmt --> BREAK SEMI { Ast::Break }
+Stmt --> CONTINUE SEMI { Ast::Continue }
 Stmt --> IfStmt:i { i.value }
 Stmt --> WhileStmt:w { w.value }
 Stmt --> DoWhileStmt:d { d.value }

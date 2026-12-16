@@ -33,6 +33,8 @@ statement = ";"
           | while_statement
           | do_while_statement
           | for_statement
+          | "break" ";"
+          | "continue" ";"
           | variable_declaration
           | "return" expression ";"
           | expression ";" ;

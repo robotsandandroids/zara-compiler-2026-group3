@@ -77,6 +77,8 @@ pub struct VarDeclarator {
 #[derive(Debug, PartialEq)]
 pub enum StmtKind {
     Empty,
+    Break,
+    Continue,
     Return(ExprNode),
     VarDecl {
         ty: Type,

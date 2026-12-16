@@ -128,6 +128,8 @@ fn to_stmt(ast: Ast) -> Result<StmtNode, ConvertError> {
         | Ast::PostfixUpdate { .. }) => Ok(node(StmtKind::Expr(to_expr(ast)?))),
         Ast::ExprStmt(expr) => Ok(node(StmtKind::Expr(to_expr(*expr)?))),
         Ast::Return(expr) => Ok(node(StmtKind::Return(to_expr(*expr)?))),
+        Ast::Break => Ok(node(StmtKind::Break)),
+        Ast::Continue => Ok(node(StmtKind::Continue)),
         Ast::If {
             cond,
             then_branch,
