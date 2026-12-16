@@ -101,6 +101,7 @@ pub enum Ast {
 
     Int(i64),
     Float(f64),
+    Bool(bool),
     Str(String),
     Var(String),
     Type(String),

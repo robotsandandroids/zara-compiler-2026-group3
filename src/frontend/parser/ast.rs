@@ -119,6 +119,7 @@ pub enum ExprKind {
     IntLit(i64),
     FloatLit(f64),
     StringLit(String),
+    BoolLit(bool),
     Variable(String),
     Call {
         callee: Box<ExprNode>,
@@ -178,6 +179,7 @@ pub enum Type {
     Int,
     Float,
     String,
+    Bool,
     /// A user-defined type, such as a class or archetype name.
     Named(String),
     Pointer(Box<Type>),

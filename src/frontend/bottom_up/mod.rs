@@ -293,6 +293,8 @@ impl<'a> Parser<'a> {
                         | TokenKind::Int(_)
                         | TokenKind::Float(_)
                         | TokenKind::String(_)
+                        | TokenKind::True
+                        | TokenKind::False
                         | TokenKind::SelfKw
                         | TokenKind::New
                         | TokenKind::DynamicCast
@@ -506,6 +508,7 @@ impl<'a> Parser<'a> {
             TokenKind::IntT => Type::Int,
             TokenKind::StringT => Type::String,
             TokenKind::FloatT => Type::Float,
+            TokenKind::BoolT => Type::Bool,
             TokenKind::Ident(name) => Type::Named(name.clone()),
             _ => return Err(self.unexpected_token(&token)),
         };
@@ -550,6 +553,7 @@ impl<'a> Parser<'a> {
                 | TokenKind::IntT
                 | TokenKind::StringT
                 | TokenKind::FloatT
+                | TokenKind::BoolT
                 | TokenKind::Ident(_)
         )
     }
@@ -1138,6 +1142,8 @@ impl<'a> Parser<'a> {
                 self.record("shift string", "string");
                 Ok(Node::new(ExprKind::StringLit(s), token.pos))
             }
+            TokenKind::True => Ok(Node::new(ExprKind::BoolLit(true), token.pos)),
+            TokenKind::False => Ok(Node::new(ExprKind::BoolLit(false), token.pos)),
             TokenKind::Ident(name) => {
                 self.record(format!("shift ident({name})"), &name);
                 Ok(Node::new(ExprKind::Variable(name), token.pos))
@@ -1194,6 +1200,9 @@ fn token_name(kind: TokenKind) -> String {
         TokenKind::Int(s) => format!("int({s})"),
         TokenKind::Float(s) => format!("float({s})"),
         TokenKind::String(_) => "string".to_string(),
+        TokenKind::BoolT => "bool_t".to_string(),
+        TokenKind::True => "true".to_string(),
+        TokenKind::False => "false".to_string(),
         TokenKind::Eof => "EOF".to_string(),
         TokenKind::LParen => "(".into(),
         TokenKind::RParen => ")".into(),
@@ -1253,6 +1262,7 @@ fn summarize_expr(e: &ExprNode) -> String {
         ExprKind::IntLit(n) => n.to_string(),
         ExprKind::FloatLit(n) => n.to_string(),
         ExprKind::StringLit(_) => "\"…\"".into(),
+        ExprKind::BoolLit(value) => value.to_string(),
         ExprKind::ArrayLit(_) => "[...]".into(),
         ExprKind::Variable(s) => s.clone(),
         ExprKind::SelfRef => "self".into(),

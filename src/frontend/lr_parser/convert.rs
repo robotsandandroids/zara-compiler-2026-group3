@@ -193,6 +193,7 @@ fn to_expr(ast: Ast) -> Result<ExprNode, ConvertError> {
     match ast {
         Ast::Int(value) => Ok(node(ExprKind::IntLit(value))),
         Ast::Float(value) => Ok(node(ExprKind::FloatLit(value))),
+        Ast::Bool(value) => Ok(node(ExprKind::BoolLit(value))),
         Ast::Str(value) => Ok(node(ExprKind::StringLit(value))),
         Ast::Var(name) | Ast::Ident(name) => Ok(node(if name == "self" {
             ExprKind::SelfRef
@@ -288,6 +289,7 @@ fn to_type(name: &str) -> Type {
         "int" => Type::Int,
         "float" => Type::Float,
         "string" => Type::String,
+        "bool" => Type::Bool,
         other => Type::Named(other.to_string()),
     }
 }
