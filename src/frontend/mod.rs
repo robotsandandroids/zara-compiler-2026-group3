@@ -42,6 +42,50 @@ fn void main() {
     }
 
     #[test]
+    fn parsers_share_the_same_ast_for_unary_plus_compound_assign_and_inc_dec() {
+        let source = r#"
+fn void main() {
+    int x = +1;
+    x += 2;
+    x -= 1;
+    x *= 3;
+    x /= 2;
+    x++;
+    x--;
+    ++x;
+    --x;
+    for (int i = 0; i < 10; i++) {
+        writeln(i);
+    }
+}
+"#;
+        let rd = parser::parse("test", source).unwrap();
+        let lr = lr_parser::parse("test", source).unwrap();
+        let bu = bottom_up::parse_with_trace("test", source).unwrap().ast;
+
+        assert_eq!(without_locations(&rd), without_locations(&lr));
+        assert_eq!(rd, bu);
+    }
+
+    #[test]
+    fn parsers_share_the_same_ast_for_multiple_declarators() {
+        let source = r#"
+fn void main() {
+    int a, b = 2, c;
+    for (int i = 0, j = 1; i < 3; i = i + 1) {
+        writeln(i + j);
+    }
+}
+"#;
+        let rd = parser::parse("test", source).unwrap();
+        let lr = lr_parser::parse("test", source).unwrap();
+        let bu = bottom_up::parse_with_trace("test", source).unwrap().ast;
+
+        assert_eq!(without_locations(&rd), without_locations(&lr));
+        assert_eq!(rd, bu);
+    }
+
+    #[test]
     fn parsers_share_the_same_entry_point_shape() {
         // Both parsers accept a source name and text and return a `Program`.
         let source = "fn void main() { return 0; }";
@@ -49,5 +93,22 @@ fn void main() {
         let lr: parser::ast::Program = lr_parser::parse("test", source).unwrap();
 
         assert_eq!(rd.len(), lr.len());
+    }
+
+    #[test]
+    fn parsers_share_the_same_ast_for_deref_and_address_of() {
+        let source = r#"
+fn void main() {
+    int p = &x;
+    *d = 1;
+    int y = *a * *b;
+}
+"#;
+        let rd = parser::parse("test", source).unwrap();
+        let lr = lr_parser::parse("test", source).unwrap();
+        let bu = bottom_up::parse_with_trace("test", source).unwrap().ast;
+
+        assert_eq!(without_locations(&rd), without_locations(&lr));
+        assert_eq!(rd, bu);
     }
 }

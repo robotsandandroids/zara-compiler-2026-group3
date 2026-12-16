@@ -1,7 +1,8 @@
 use crate::frontend::lexer::{LexError, Lexer, token::Token, token::TokenKind};
 use crate::frontend::parser::ast::{
-    ArchetypeDecl, BinaryOp, ClassDecl, DeclKind, DeclNode, ExprKind, ExprNode, FieldDecl,
-    FunctionDecl, FunctionNode, ImplDecl, Node, Param, Program, StmtKind, StmtNode, Type, UnaryOp,
+    ArchetypeDecl, BinaryOp, ClassDecl, CompoundAssignOp, DeclKind, DeclNode, ExprKind, ExprNode,
+    FieldDecl, FunctionDecl, FunctionNode, ImplDecl, Node, Param, Program, StmtKind, StmtNode,
+    Type, UnaryOp, UpdateOp, VarDeclarator,
 };
 use miette::{Diagnostic, NamedSource, SourceSpan};
 use std::collections::VecDeque;
@@ -108,7 +109,7 @@ enum Assoc {
 
 fn precedence(op: &str) -> Option<(u8, Assoc)> {
     match op {
-        "=" => Some((1, Assoc::Right)),
+        "=" | "+=" | "-=" | "*=" | "/=" => Some((1, Assoc::Right)),
         "==" | "!=" | "<" | ">" | "<=" | ">=" => Some((2, Assoc::Left)),
         "+" | "-" => Some((3, Assoc::Left)),
         "*" | "/" => Some((4, Assoc::Left)),
@@ -123,6 +124,10 @@ fn infix_op(kind: &TokenKind) -> Option<(&'static str, BinaryOp)> {
         TokenKind::Star => Some(("*", BinaryOp::Mul)),
         TokenKind::Slash => Some(("/", BinaryOp::Div)),
         TokenKind::Equal => Some(("=", BinaryOp::Add)), // sentinel, handled specially
+        TokenKind::PlusEqual => Some(("+=", BinaryOp::Add)),
+        TokenKind::MinusEqual => Some(("-=", BinaryOp::Sub)),
+        TokenKind::StarEqual => Some(("*=", BinaryOp::Mul)),
+        TokenKind::SlashEqual => Some(("/=", BinaryOp::Div)),
         TokenKind::EqualEqual => Some(("==", BinaryOp::Eq)),
         TokenKind::BangEqual => Some(("!=", BinaryOp::Ne)),
         TokenKind::Less => Some(("<", BinaryOp::Lt)),
@@ -580,7 +585,7 @@ impl<'a> Parser<'a> {
         matches!(self.peek_kind_at(i), Some(TokenKind::Ident(_)))
             && matches!(
                 self.peek_kind_at(i + 1),
-                Some(TokenKind::SemiColon | TokenKind::Equal)
+                Some(TokenKind::SemiColon | TokenKind::Equal | TokenKind::Comma)
             )
     }
 
@@ -639,16 +644,40 @@ impl<'a> Parser<'a> {
     fn parse_var_decl(&mut self) -> Result<StmtNode, ParseError> {
         let pos = self.peek_pos().unwrap_or(Location { row: 0, col: 0 });
         let ty = self.parse_type()?;
-        let name = self.expect_ident()?;
-        let init = if matches!(self.peek_kind(), Some(TokenKind::Equal)) {
-            self.next_token();
-            Some(self.parse_expression()?)
-        } else {
-            None
-        };
+        let mut decls = Vec::new();
+
+        loop {
+            let name = self.expect_ident()?;
+            let init = if matches!(self.peek_kind(), Some(TokenKind::Equal)) {
+                self.next_token();
+                Some(self.parse_expression()?)
+            } else {
+                None
+            };
+            decls.push(VarDeclarator { name, init });
+
+            if matches!(self.peek_kind(), Some(TokenKind::Comma)) {
+                self.next_token();
+            } else {
+                break;
+            }
+        }
+
         self.expect(TokenKind::SemiColon)?;
-        self.record("reduce Type ident (= Expr)? ; -> VarDecl", &name);
-        Ok(Node::new(StmtKind::VarDecl { ty, name, init }, pos))
+        let kind = if decls.len() == 1 {
+            let decl = decls.pop().expect("single declarator");
+            self.record("reduce Type ident (= Expr)? ; -> VarDecl", &decl.name);
+            StmtKind::VarDecl {
+                ty,
+                name: decl.name,
+                init: decl.init,
+            }
+        } else {
+            let names: Vec<_> = decls.iter().map(|d| d.name.as_str()).collect();
+            self.record("reduce Type Declarators ; -> VarDecls", names.join(", "));
+            StmtKind::VarDecls { ty, decls }
+        };
+        Ok(Node::new(kind, pos))
     }
 
     fn parse_return(&mut self) -> Result<StmtNode, ParseError> {
@@ -782,18 +811,79 @@ impl<'a> Parser<'a> {
         loop {
             if expect_operand {
                 // prefix / primary
-                if matches!(self.peek_kind(), Some(TokenKind::Minus)) {
+                if matches!(
+                    self.peek_kind(),
+                    Some(
+                        TokenKind::Plus
+                            | TokenKind::Minus
+                            | TokenKind::PlusPlus
+                            | TokenKind::MinusMinus
+                            | TokenKind::Star
+                            | TokenKind::Amp
+                    )
+                ) {
                     let tok = self.next_token().unwrap();
-                    // unary minus: parse a primary/postfix then wrap
                     let operand = self.parse_postfix_primary()?;
-                    let expr = Node::new(
-                        ExprKind::Unary {
-                            op: UnaryOp::Neg,
-                            expr: Box::new(operand),
-                        },
-                        tok.pos,
-                    );
-                    self.record("reduce - Primary -> Unary", "neg");
+                    let expr = match tok.kind {
+                        TokenKind::Plus => {
+                            self.record("reduce + Primary -> Unary", "pos");
+                            Node::new(
+                                ExprKind::Unary {
+                                    op: UnaryOp::Pos,
+                                    expr: Box::new(operand),
+                                },
+                                tok.pos,
+                            )
+                        }
+                        TokenKind::Minus => {
+                            self.record("reduce - Primary -> Unary", "neg");
+                            Node::new(
+                                ExprKind::Unary {
+                                    op: UnaryOp::Neg,
+                                    expr: Box::new(operand),
+                                },
+                                tok.pos,
+                            )
+                        }
+                        TokenKind::Star => {
+                            self.record("reduce * Primary -> Deref", "deref");
+                            Node::new(ExprKind::Deref(Box::new(operand)), tok.pos)
+                        }
+                        TokenKind::Amp => {
+                            if !is_lvalue(&operand) {
+                                return Err(ParseError::Message {
+                                    message: "invalid address-of target".to_string(),
+                                    src: self.lexer.named_source(),
+                                    span: (tok.offset, tok.end_offset - tok.offset).into(),
+                                });
+                            }
+                            self.record("reduce & Primary -> AddressOf", "addr");
+                            Node::new(ExprKind::AddressOf(Box::new(operand)), tok.pos)
+                        }
+                        TokenKind::PlusPlus | TokenKind::MinusMinus => {
+                            if !is_lvalue(&operand) {
+                                return Err(ParseError::Message {
+                                    message: "invalid update target".to_string(),
+                                    src: self.lexer.named_source(),
+                                    span: (tok.offset, tok.end_offset - tok.offset).into(),
+                                });
+                            }
+                            let op = if tok.kind == TokenKind::PlusPlus {
+                                UpdateOp::Inc
+                            } else {
+                                UpdateOp::Dec
+                            };
+                            self.record("reduce ++/-- Primary -> PrefixUpdate", "prefix_update");
+                            Node::new(
+                                ExprKind::PrefixUpdate {
+                                    op,
+                                    expr: Box::new(operand),
+                                },
+                                tok.pos,
+                            )
+                        }
+                        _ => unreachable!(),
+                    };
                     values.push(expr);
                     expect_operand = false;
                     continue;
@@ -882,9 +972,42 @@ impl<'a> Parser<'a> {
         let left = values.pop().unwrap();
         let pos = left.pos;
         let node = if op_str == "=" {
+            if !is_lvalue(&left) {
+                return Err(ParseError::Message {
+                    message: "invalid assignment target".to_string(),
+                    src: self.lexer.named_source(),
+                    span: (self.lexer.source().len(), 0).into(),
+                });
+            }
             self.record("reduce Expr = Expr -> Assign", "assign");
             Node::new(
                 ExprKind::Assign {
+                    target: Box::new(left),
+                    value: Box::new(right),
+                },
+                pos,
+            )
+        } else if let Some(comp_op) = match op_str {
+            "+=" => Some(CompoundAssignOp::Add),
+            "-=" => Some(CompoundAssignOp::Sub),
+            "*=" => Some(CompoundAssignOp::Mul),
+            "/=" => Some(CompoundAssignOp::Div),
+            _ => None,
+        } {
+            if !is_lvalue(&left) {
+                return Err(ParseError::Message {
+                    message: "invalid compound assignment target".to_string(),
+                    src: self.lexer.named_source(),
+                    span: (self.lexer.source().len(), 0).into(),
+                });
+            }
+            self.record(
+                format!("reduce Expr {op_str} Expr -> CompoundAssign"),
+                op_str,
+            );
+            Node::new(
+                ExprKind::CompoundAssign {
+                    op: comp_op,
                     target: Box::new(left),
                     value: Box::new(right),
                 },
@@ -949,6 +1072,30 @@ impl<'a> Parser<'a> {
                         pos,
                     );
                     self.record("reduce Postfix [ Expr ] -> Index", "index");
+                }
+                Some(TokenKind::PlusPlus | TokenKind::MinusMinus) => {
+                    let tok = self.next_token().unwrap();
+                    if !is_lvalue(&expr) {
+                        return Err(ParseError::Message {
+                            message: "invalid update target".to_string(),
+                            src: self.lexer.named_source(),
+                            span: (tok.offset, tok.end_offset - tok.offset).into(),
+                        });
+                    }
+                    let op = if tok.kind == TokenKind::PlusPlus {
+                        UpdateOp::Inc
+                    } else {
+                        UpdateOp::Dec
+                    };
+                    let pos = expr.pos;
+                    expr = Node::new(
+                        ExprKind::PostfixUpdate {
+                            op,
+                            expr: Box::new(expr),
+                        },
+                        pos,
+                    );
+                    self.record("reduce Postfix ++/-- -> PostfixUpdate", "postfix_update");
                 }
                 _ => break,
             }
@@ -1121,11 +1268,68 @@ fn summarize_expr(e: &ExprNode) -> String {
         ExprKind::SelfRef => "self".into(),
         ExprKind::Binary { op, .. } => format!("(…{:?}…)", op),
         ExprKind::Assign { .. } => "(…=…)".into(),
+        ExprKind::CompoundAssign { op, .. } => format!("(…{op:?}=…)"),
+        ExprKind::PrefixUpdate { op, .. } => format!("({op:?}…)"),
+        ExprKind::PostfixUpdate { op, .. } => format!("(…{op:?})"),
         ExprKind::Call { .. } => "call()".into(),
         ExprKind::Field { name, .. } => format!(".{name}"),
         ExprKind::Index { .. } => "index[]".into(),
         ExprKind::New { class, .. } => format!("new {class}"),
         ExprKind::DynamicCast(_) => "dynamic_cast".into(),
+        ExprKind::Deref(_) => "(*…)".into(),
+        ExprKind::AddressOf(_) => "(&…)".into(),
         ExprKind::Unary { .. } => "(-…)".into(),
+    }
+}
+
+fn is_lvalue(expr: &ExprNode) -> bool {
+    matches!(
+        expr.kind,
+        ExprKind::Variable(_)
+            | ExprKind::Field { .. }
+            | ExprKind::Index { .. }
+            | ExprKind::Deref(_)
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_unary_plus_compound_assign_and_inc_dec() {
+        let source =
+            "fn void main() { int x = +1; x += 2; x -= 1; x *= 3; x /= 2; x++; x--; ++x; --x; }";
+        let output = parse_with_trace("test", source).unwrap();
+        assert_eq!(output.ast.len(), 1);
+        assert!(parse_with_trace("test", "fn void main() { 1++; }").is_err());
+        assert!(parse_with_trace("test", "fn void main() { ++1; }").is_err());
+        assert!(parse_with_trace("test", "fn void main() { 1 += 2; }").is_err());
+    }
+
+    #[test]
+    fn parses_multiple_declarators_in_stmt_and_for_init() {
+        let source = "fn void main() { int a, b = 2; for (int i = 0, j = 0; i < 3; i = i + 1) {} }";
+        let output = parse_with_trace("test", source).unwrap();
+        assert_eq!(output.ast.len(), 1);
+        assert!(parse_with_trace("test", "fn void main() { int a, ; }").is_err());
+    }
+
+    #[test]
+    fn parses_pointer_deref_and_address_of() {
+        let source = "fn void main() { Dog *d = &x; *d = 1; int y = *a * *b; }";
+        let output = parse_with_trace("test", source).unwrap();
+        assert_eq!(output.ast.len(), 1);
+        assert!(parse_with_trace("test", "fn void main() { int p = &1; }").is_err());
+        assert!(parse_with_trace("test", "fn void main() { 1 = 2; }").is_err());
+        assert!(parse_with_trace("test", "fn void main() { a + b = 3; }").is_err());
+        assert!(parse_with_trace("test", "fn void main() { foo() = 4; }").is_err());
+        assert!(
+            parse_with_trace(
+                "test",
+                "fn void main() { self.x = 1; arr[i] = 2; p.x = 3; }"
+            )
+            .is_ok()
+        );
     }
 }
