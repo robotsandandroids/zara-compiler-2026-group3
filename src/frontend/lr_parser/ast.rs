@@ -18,9 +18,34 @@ pub enum Ast {
         name: String,
         init: Option<Box<Ast>>,
     },
+    VarDecls {
+        ty: String,
+        decls: Vec<Ast>,
+    },
+    Declarator {
+        name: String,
+        init: Option<Box<Ast>>,
+    },
     Assign {
         name: String,
         value: Box<Ast>,
+    },
+    AssignExpr {
+        target: Box<Ast>,
+        value: Box<Ast>,
+    },
+    CompoundAssign {
+        op: String,
+        target: Box<Ast>,
+        value: Box<Ast>,
+    },
+    PrefixUpdate {
+        op: String,
+        expr: Box<Ast>,
+    },
+    PostfixUpdate {
+        op: String,
+        expr: Box<Ast>,
     },
     ExprStmt(Box<Ast>),
     If {
@@ -65,6 +90,8 @@ pub enum Ast {
         op: String,
         expr: Box<Ast>,
     },
+    Deref(Box<Ast>),
+    AddressOf(Box<Ast>),
     Call {
         callee: Box<Ast>,
         args: Vec<Ast>,
@@ -76,6 +103,7 @@ pub enum Ast {
 
     Int(i64),
     Float(f64),
+    Bool(bool),
     Str(String),
     Var(String),
     Type(String),

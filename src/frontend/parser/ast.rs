@@ -69,6 +69,12 @@ pub struct ImplDecl {
 }
 
 #[derive(Debug, PartialEq)]
+pub struct VarDeclarator {
+    pub name: String,
+    pub init: Option<ExprNode>,
+}
+
+#[derive(Debug, PartialEq)]
 pub enum StmtKind {
     Empty,
     Break,
@@ -78,6 +84,10 @@ pub enum StmtKind {
         ty: Type,
         name: String,
         init: Option<ExprNode>,
+    },
+    VarDecls {
+        ty: Type,
+        decls: Vec<VarDeclarator>,
     },
     TypeAlias {
         name: String,
@@ -111,6 +121,7 @@ pub enum ExprKind {
     IntLit(i64),
     FloatLit(f64),
     StringLit(String),
+    BoolLit(bool),
     Variable(String),
     Call {
         callee: Box<ExprNode>,
@@ -126,6 +137,8 @@ pub enum ExprKind {
         args: Vec<ExprNode>,
     },
     DynamicCast(Box<ExprNode>),
+    Deref(Box<ExprNode>),
+    AddressOf(Box<ExprNode>),
     /// An array index expression such as `numbers[0]`.
     Index {
         array: Box<ExprNode>,
@@ -136,6 +149,19 @@ pub enum ExprKind {
     Assign {
         target: Box<ExprNode>,
         value: Box<ExprNode>,
+    },
+    CompoundAssign {
+        op: CompoundAssignOp,
+        target: Box<ExprNode>,
+        value: Box<ExprNode>,
+    },
+    PrefixUpdate {
+        op: UpdateOp,
+        expr: Box<ExprNode>,
+    },
+    PostfixUpdate {
+        op: UpdateOp,
+        expr: Box<ExprNode>,
     },
     Binary {
         op: BinaryOp,
@@ -155,6 +181,7 @@ pub enum Type {
     Int,
     Float,
     String,
+    Bool,
     /// A user-defined type, such as a class or archetype name.
     Named(String),
     Pointer(Box<Type>),
@@ -178,6 +205,21 @@ pub enum BinaryOp {
 
 #[derive(Debug, PartialEq, Clone, Copy)]
 pub enum UnaryOp {
+    Pos,
     Neg,
     Not,
+}
+
+#[derive(Debug, PartialEq, Clone, Copy)]
+pub enum CompoundAssignOp {
+    Add,
+    Sub,
+    Mul,
+    Div,
+}
+
+#[derive(Debug, PartialEq, Clone, Copy)]
+pub enum UpdateOp {
+    Inc,
+    Dec,
 }

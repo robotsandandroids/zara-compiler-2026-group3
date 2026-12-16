@@ -152,19 +152,38 @@ impl<'a> Lexer<'a> {
         expected_kind: TokenKind,
     ) -> Token {
         if self.peek() == Some(expected_char) {
-            let pos = Location {
-                row: self.row,
-                col: self.col,
-            };
-            self.advance();
-            return Token {
-                kind: expected_kind,
-                pos,
-                offset: self.token_start,
-                end_offset: self.offset,
-            };
+            return self.take_compound_token(expected_kind);
         }
         self.make_token(default_kind)
+    }
+
+    fn check_either(
+        &mut self,
+        first_char: char,
+        first_kind: TokenKind,
+        second_char: char,
+        second_kind: TokenKind,
+        default_kind: TokenKind,
+    ) -> Token {
+        match self.peek() {
+            Some(c) if c == first_char => self.take_compound_token(first_kind),
+            Some(c) if c == second_char => self.take_compound_token(second_kind),
+            _ => self.make_token(default_kind),
+        }
+    }
+
+    fn take_compound_token(&mut self, kind: TokenKind) -> Token {
+        let pos = Location {
+            row: self.row,
+            col: self.col,
+        };
+        self.advance();
+        Token {
+            kind,
+            pos,
+            offset: self.token_start,
+            end_offset: self.offset,
+        }
     }
 
     fn return_keyword_or_ident(&mut self, ident: String) -> Token {
@@ -182,6 +201,9 @@ impl<'a> Lexer<'a> {
             "else" => self.make_token(TokenKind::Else),
             "int" => self.make_token(TokenKind::IntT),
             "string" => self.make_token(TokenKind::StringT),
+            "bool" => self.make_token(TokenKind::BoolT),
+            "true" => self.make_token(TokenKind::True),
+            "false" => self.make_token(TokenKind::False),
             "alias" => self.make_token(TokenKind::Alias),
             "impl" => self.make_token(TokenKind::Impl),
             "new" => self.make_token(TokenKind::New),
@@ -325,10 +347,22 @@ impl<'a> Lexer<'a> {
                 self.pop_bracket('}');
                 self.make_token(TokenKind::RBrace)
             }
-            '+' => self.make_token(TokenKind::Plus),
-            '*' => self.make_token(TokenKind::Star),
-            '-' => self.make_token(TokenKind::Minus),
-            '/' => self.make_token(TokenKind::Slash),
+            '+' => self.check_either(
+                '+',
+                TokenKind::PlusPlus,
+                '=',
+                TokenKind::PlusEqual,
+                TokenKind::Plus,
+            ),
+            '*' => self.check('=', TokenKind::Star, TokenKind::StarEqual),
+            '-' => self.check_either(
+                '-',
+                TokenKind::MinusMinus,
+                '=',
+                TokenKind::MinusEqual,
+                TokenKind::Minus,
+            ),
+            '/' => self.check('=', TokenKind::Slash, TokenKind::SlashEqual),
             '!' => self.check('=', TokenKind::Bang, TokenKind::BangEqual),
             '=' => self.check('=', TokenKind::Equal, TokenKind::EqualEqual),
             '>' => self.check('=', TokenKind::Greater, TokenKind::GreaterEqual),
@@ -519,7 +553,13 @@ mod tests {
             TokenKind::EqualEqual
             | TokenKind::BangEqual
             | TokenKind::LessEqual
-            | TokenKind::GreaterEqual => 2,
+            | TokenKind::GreaterEqual
+            | TokenKind::PlusEqual
+            | TokenKind::MinusEqual
+            | TokenKind::StarEqual
+            | TokenKind::SlashEqual
+            | TokenKind::PlusPlus
+            | TokenKind::MinusMinus => 2,
             TokenKind::String(s) => s.len() + 2,
             TokenKind::Int(s) | TokenKind::Float(s) | TokenKind::Ident(s) => s.len(),
             TokenKind::Illegal(c) => c.len_utf8(),
@@ -535,6 +575,9 @@ mod tests {
             TokenKind::FloatT => "float".len(),
             TokenKind::IntT => "int".len(),
             TokenKind::StringT => "string".len(),
+            TokenKind::BoolT => "bool".len(),
+            TokenKind::True => "true".len(),
+            TokenKind::False => "false".len(),
             TokenKind::Alias => "alias".len(),
             TokenKind::Fn => "fn".len(),
             TokenKind::If => "if".len(),
@@ -586,11 +629,17 @@ mod tests {
     #[test]
     fn compound_punctuations() {
         use TokenKind::*;
-        let mut lexer = Lexer::new("test", "==\n!=\n>=\n<=");
+        let mut lexer = Lexer::new("test", "==\n!=\n>=\n<=\n+=\n-=\n*=\n/=\n++\n--");
         assert_eq!(tok(EqualEqual, 1, 1, 0), lexer.next_token());
         assert_eq!(tok(BangEqual, 2, 1, 3), lexer.next_token());
         assert_eq!(tok(GreaterEqual, 3, 1, 6), lexer.next_token());
         assert_eq!(tok(LessEqual, 4, 1, 9), lexer.next_token());
+        assert_eq!(tok(PlusEqual, 5, 1, 12), lexer.next_token());
+        assert_eq!(tok(MinusEqual, 6, 1, 15), lexer.next_token());
+        assert_eq!(tok(StarEqual, 7, 1, 18), lexer.next_token());
+        assert_eq!(tok(SlashEqual, 8, 1, 21), lexer.next_token());
+        assert_eq!(tok(PlusPlus, 9, 1, 24), lexer.next_token());
+        assert_eq!(tok(MinusMinus, 10, 1, 27), lexer.next_token());
     }
 
     #[test]
@@ -665,6 +714,15 @@ mod tests {
         assert_eq!(tok(Return, 14, 1, 69), lexer.next_token());
         assert_eq!(tok(StringT, 15, 1, 76), lexer.next_token());
         assert_eq!(tok(Alias, 16, 1, 83), lexer.next_token());
+    }
+
+    #[test]
+    fn bool_keyword_and_literals() {
+        use TokenKind::*;
+        let mut lexer = Lexer::new("test", "bool true false");
+        assert_eq!(tok(BoolT, 1, 1, 0), lexer.next_token());
+        assert_eq!(tok(True, 1, 6, 5), lexer.next_token());
+        assert_eq!(tok(False, 1, 11, 10), lexer.next_token());
     }
 
     #[test]

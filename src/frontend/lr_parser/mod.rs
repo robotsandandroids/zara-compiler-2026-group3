@@ -133,11 +133,78 @@ mod tests {
     }
 
     #[test]
+    fn parses_bool_type_and_literals() {
+        use crate::frontend::parser::ast::{ExprKind, StmtKind, Type};
+
+        let program = parse("test", "fn void main() { bool flag = true; }").unwrap();
+        let crate::frontend::parser::ast::DeclKind::Function(function) = &program[0].kind else {
+            panic!("expected a function");
+        };
+        let body = function.body.as_ref().expect("function body");
+        let StmtKind::Block(statements) = &body.kind else {
+            panic!("expected a block");
+        };
+        assert!(matches!(
+            &statements[0].kind,
+            StmtKind::VarDecl {
+                ty: Type::Bool,
+                init: Some(init),
+                ..
+            } if matches!(init.kind, ExprKind::BoolLit(true))
+        ));
+    }
+
+    #[test]
     fn parses_type_alias_and_function() {
         let source = "alias Age = int;\nfn void main() { Age x = 20; writeln(x); }";
         let program = parse("test", source).unwrap();
         assert_eq!(program.len(), 2);
         assert!(matches!(program[0].kind, DeclKind::TypeAlias { .. }));
         assert!(matches!(program[1].kind, DeclKind::Function(_)));
+    }
+
+    #[test]
+    fn parses_unary_plus_compound_assign_and_inc_dec() {
+        let source = r#"
+fn void main() {
+    int x = +1;
+    x += 2;
+    x -= 1;
+    x *= 3;
+    x /= 2;
+    x++;
+    x--;
+    ++x;
+    --x;
+    for (int i = 0; i < 10; i++) {}
+}
+"#;
+        let program = parse("test", source).unwrap();
+        assert_eq!(program.len(), 1);
+        assert!(parse("test", "fn void main() { 1++; }").is_err());
+        assert!(parse("test", "fn void main() { ++1; }").is_err());
+    }
+
+    #[test]
+    fn parses_multiple_declarators_in_stmt_and_for_init() {
+        let source = "fn void main() { int a, b = 2; for (int i = 0, j = 0; i < 3; i = i + 1) {} }";
+        let program = parse("test", source).unwrap();
+        assert_eq!(program.len(), 1);
+        assert!(parse("test", "fn void main() { int a, ; }").is_err());
+    }
+
+    #[test]
+    fn parses_pointer_deref_and_address_of() {
+        let source = r#"
+fn void main() {
+    int p = &x;
+    *d = 1;
+    int y = *a * *b;
+}
+"#;
+        let program = parse("test", source).unwrap();
+        assert_eq!(program.len(), 1);
+        assert!(parse("test", "fn void main() { int p = &1; }").is_err());
+        assert!(parse("test", "fn void main() { int p = a & b; }").is_err());
     }
 }
