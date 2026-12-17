@@ -105,12 +105,13 @@ pub struct ParseOutput {
 enum Assoc {
     Left,
     Right,
+    None,
 }
 
 fn precedence(op: &str) -> Option<(u8, Assoc)> {
     match op {
         "=" | "+=" | "-=" | "*=" | "/=" => Some((1, Assoc::Right)),
-        "==" | "!=" | "<" | ">" | "<=" | ">=" => Some((2, Assoc::Left)),
+        "==" | "!=" | "<" | ">" | "<=" | ">=" => Some((2, Assoc::None)),
         "+" | "-" => Some((3, Assoc::Left)),
         "*" | "/" => Some((4, Assoc::Left)),
         _ => None,
@@ -916,6 +917,14 @@ impl<'a> Parser<'a> {
 
                 while let Some(&(top_str, _)) = ops.last() {
                     let (top_prec, top_assoc) = precedence(top_str).unwrap();
+                    if top_prec == in_prec && matches!(in_assoc, Assoc::None) {
+                        let tok = self.next_token().unwrap();
+                        return Err(ParseError::Message {
+                            message: "comparison operators cannot be chained".to_string(),
+                            src: self.lexer.named_source(),
+                            span: (tok.offset, tok.end_offset - tok.offset).into(),
+                        });
+                    }
                     let should_reduce = top_prec > in_prec
                         || (top_prec == in_prec && matches!(top_assoc, Assoc::Left));
                     if should_reduce {

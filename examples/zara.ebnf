@@ -60,9 +60,8 @@ declarator = identifier [ "=" expression ] ;
 expression = assignment_expression ;
 
 #assignment has the lowest precedence
-assignment_expression = equality_expression [ ( "=" | "+=" | "-=" | "*=" | "/=" ) assignment_expression ] ;
-equality_expression = relational_expression { ("==" | "!=") relational_expression } ;
-relational_expression = additive_expression { ("<=" | ">=" | "<" | ">") additive_expression } ;
+assignment_expression = comparison_expression [ ( "=" | "+=" | "-=" | "*=" | "/=" ) assignment_expression ] ;
+comparison_expression = additive_expression [ ( "==" | "!=" | "<=" | ">=" | "<" | ">" ) additive_expression ] ;
 additive_expression = multiplicative_expression { ( "+" | "-" ) multiplicative_expression } ;
 multiplicative_expression = unary_expression { ( "*" | "/" ) unary_expression } ;
 unary_expression = ( "+" | "-" | "!" | "++" | "--" | "*" | "&" ) unary_expression | postfix_expression ;
