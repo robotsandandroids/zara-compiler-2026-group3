@@ -111,4 +111,35 @@ fn void main() {
         assert_eq!(without_locations(&rd), without_locations(&lr));
         assert_eq!(rd, bu);
     }
+
+    #[test]
+    fn parsers_reject_chained_comparisons_and_share_ast_when_parenthesised() {
+        for invalid in [
+            "fn void main() { bool x = a < b < c; }",
+            "fn void main() { bool x = a == b == c; }",
+            "fn void main() { bool x = a < b == c; }",
+            "fn void main() { bool x = a == b < c; }",
+        ] {
+            assert!(
+                parser::parse("test", invalid).is_err(),
+                "LL should reject `{invalid}`"
+            );
+            assert!(
+                lr_parser::parse("test", invalid).is_err(),
+                "LR should reject `{invalid}`"
+            );
+            assert!(
+                bottom_up::parse_with_trace("test", invalid).is_err(),
+                "bottom_up should reject `{invalid}`"
+            );
+        }
+
+        let valid = "fn void main() { bool x = (a < b) < c; bool y = (a == b) == c; }";
+        let rd = parser::parse("test", valid).unwrap();
+        let lr = lr_parser::parse("test", valid).unwrap();
+        let bu = bottom_up::parse_with_trace("test", valid).unwrap().ast;
+
+        assert_eq!(without_locations(&rd), without_locations(&lr));
+        assert_eq!(rd, bu);
+    }
 }

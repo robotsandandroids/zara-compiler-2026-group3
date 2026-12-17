@@ -207,4 +207,13 @@ fn void main() {
         assert!(parse("test", "fn void main() { int p = &1; }").is_err());
         assert!(parse("test", "fn void main() { int p = a & b; }").is_err());
     }
+
+    #[test]
+    fn rejects_chained_comparisons_and_allows_parenthesised_comparisons() {
+        assert!(parse("test", "fn void main() { bool x = a < b < c; }").is_err());
+        assert!(parse("test", "fn void main() { bool x = a == b == c; }").is_err());
+        assert!(parse("test", "fn void main() { bool x = a < b == c; }").is_err());
+        assert!(parse("test", "fn void main() { bool x = a == b < c; }").is_err());
+        assert!(parse("test", "fn void main() { bool x = (a < b) < c; }").is_ok());
+    }
 }

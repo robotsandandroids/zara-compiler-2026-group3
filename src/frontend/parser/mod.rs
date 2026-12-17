@@ -87,6 +87,18 @@ pub enum ParseError {
         span: SourceSpan,
     },
 
+    #[error("comparison operators cannot be chained")]
+    #[diagnostic(
+        code(parser::chained_comparison),
+        help("parenthesise one of the comparisons, e.g. `(a < b) < c`")
+    )]
+    ChainedComparison {
+        #[source_code]
+        src: NamedSource<String>,
+        #[label("unexpected chained comparison operator")]
+        span: SourceSpan,
+    },
+
     #[error(transparent)]
     #[diagnostic(transparent)]
     Lex(Box<LexError>),
@@ -790,6 +802,18 @@ impl<'a> Parser<'a> {
                 },
                 pos,
             );
+
+            if is_comparison(op)
+                && let Some(next_kind) = self.peek_kind()
+                && infix_binding_power(&next_kind)
+                    .is_some_and(|(next_op, _, _)| is_comparison(next_op))
+            {
+                let next_tok = self.next_token().expect("comparison token was peeked");
+                return Err(ParseError::ChainedComparison {
+                    src: self.lexer.named_source(),
+                    span: self.token_span(&next_tok),
+                });
+            }
         }
 
         Ok(lhs)
@@ -972,14 +996,23 @@ fn compound_assign_op(kind: &TokenKind) -> Option<CompoundAssignOp> {
     }
 }
 
+fn is_comparison(op: BinaryOp) -> bool {
+    matches!(
+        op,
+        BinaryOp::Eq | BinaryOp::Ne | BinaryOp::Lt | BinaryOp::Le | BinaryOp::Gt | BinaryOp::Ge
+    )
+}
+
 /// Returns the operator and its left/right binding powers.
 ///
 /// Higher binding powers bind tighter. The right binding power is one greater
 /// than the left so operators at the same precedence parse left-associatively.
+/// Comparison operators all share the same precedence and are non-associative,
+/// matching `CmpExpr` in `zara_lr.grammar`.
 fn infix_binding_power(kind: &TokenKind) -> Option<(BinaryOp, u8, u8)> {
     let (op, lbp, rbp) = match kind {
-        TokenKind::EqualEqual => (BinaryOp::Eq, 1, 2),
-        TokenKind::BangEqual => (BinaryOp::Ne, 1, 2),
+        TokenKind::EqualEqual => (BinaryOp::Eq, 3, 4),
+        TokenKind::BangEqual => (BinaryOp::Ne, 3, 4),
         TokenKind::Less => (BinaryOp::Lt, 3, 4),
         TokenKind::LessEqual => (BinaryOp::Le, 3, 4),
         TokenKind::Greater => (BinaryOp::Gt, 3, 4),
@@ -2416,5 +2449,47 @@ fn void main() {
                 "wrong span for `{source}`"
             );
         }
+    }
+
+    #[test]
+    fn rejects_chained_comparisons_and_allows_parenthesised_comparisons() {
+        for source in [
+            "fn void main() { bool x = a < b < c; }",
+            "fn void main() { bool x = a == b == c; }",
+            "fn void main() { bool x = a < b == c; }",
+            "fn void main() { bool x = a == b < c; }",
+        ] {
+            let err = parse("test", source).unwrap_err();
+            assert!(
+                matches!(err, ParseError::ChainedComparison { .. }),
+                "expected ChainedComparison for `{source}`, got {err:?}"
+            );
+        }
+
+        let valid = "fn void main() { bool x = (a < b) < c; }";
+        let program = parse("test", valid).unwrap();
+        let DeclKind::Function(func) = &program[0].kind else {
+            panic!("expected function");
+        };
+        let StmtKind::Block(stmts) = &func.body.as_ref().unwrap().kind else {
+            panic!("expected block");
+        };
+        let StmtKind::VarDecl {
+            init: Some(init), ..
+        } = &stmts[0].kind
+        else {
+            panic!("expected var decl with init");
+        };
+        assert!(matches!(
+            &init.kind,
+            Binary {
+                op: BinaryOp::Lt,
+                left,
+                right,
+            } if matches!(
+                &left.kind,
+                Binary { op: BinaryOp::Lt, .. }
+            ) && matches!(&right.kind, Variable(name) if name == "c")
+        ));
     }
 }
