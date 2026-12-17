@@ -32,7 +32,6 @@ DeclList --> { Ast::List(Vec::new()) }
 
 Decl --> Function:f { f.value }
 Decl --> TypeAlias:a { a.value }
-Decl --> Stmt:s { s.value }
 
 Function --> FN Type:t IDENT:n LPAREN ParamsOpt:p RPAREN Block:b { Ast::Function { ret: t.value.into_type(), name: n.value.into_ident(), params: p.value.into_list(), body: Box::new(b.value) } }
 

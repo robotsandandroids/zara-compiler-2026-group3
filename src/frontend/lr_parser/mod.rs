@@ -84,8 +84,8 @@ mod tests {
     }
 
     #[test]
-    fn parses_raw_arithmetic_tree() {
-        let ast = parse_ast("test", "int x = 2 + 3 * 4;").unwrap();
+    fn parses_raw_program_tree() {
+        let ast = parse_ast("test", "fn void main() { int x = 2 + 3 * 4; }").unwrap();
         assert!(matches!(ast, Ast::Program(_)));
     }
 
@@ -102,6 +102,19 @@ mod tests {
             err,
             ParseError::Lex(lex) if matches!(*lex, LexError::IllegalCharacter { .. })
         ));
+    }
+
+    #[test]
+    fn rejects_top_level_statements() {
+        // Files are declaration-only; statements are only valid inside function bodies.
+        assert!(parse("test", "int x = 1;").is_err());
+        assert!(parse_ast("test", "int x = 1;").is_err());
+        assert!(parse("test", "x = 1;").is_err());
+        assert!(parse("test", "return 1;").is_err());
+
+        // Declarations remain valid.
+        let program = parse("test", "fn void main() { int x = 1; }").unwrap();
+        assert_eq!(program.len(), 1);
     }
 
     #[test]

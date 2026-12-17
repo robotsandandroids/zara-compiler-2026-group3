@@ -1,3 +1,5 @@
+# Source files are declaration-only (no top-level executable statements).
+# Statements appear inside function/block bodies.
 program = declaration { declaration } ;
 
 declaration = function | archetype | class | impl | type_alias ;
