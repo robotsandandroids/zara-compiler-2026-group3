@@ -68,6 +68,8 @@ pub enum Ast {
         body: Box<Ast>,
     },
     Return(Box<Ast>),
+    Break,
+    Continue,
     Function {
         ret: String,
         name: String,
@@ -101,6 +103,7 @@ pub enum Ast {
 
     Int(i64),
     Float(f64),
+    Bool(bool),
     Str(String),
     Var(String),
     Type(String),

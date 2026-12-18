@@ -201,12 +201,17 @@ impl<'a> Lexer<'a> {
             "else" => self.make_token(TokenKind::Else),
             "int" => self.make_token(TokenKind::IntT),
             "string" => self.make_token(TokenKind::StringT),
+            "bool" => self.make_token(TokenKind::BoolT),
+            "true" => self.make_token(TokenKind::True),
+            "false" => self.make_token(TokenKind::False),
             "alias" => self.make_token(TokenKind::Alias),
             "impl" => self.make_token(TokenKind::Impl),
             "new" => self.make_token(TokenKind::New),
             "self" => self.make_token(TokenKind::SelfKw),
             "dynamic_cast" => self.make_token(TokenKind::DynamicCast),
             "return" => self.make_token(TokenKind::Return),
+            "break" => self.make_token(TokenKind::Break),
+            "continue" => self.make_token(TokenKind::Continue),
             "void" => self.make_token(TokenKind::VoidT),
             "while" => self.make_token(TokenKind::While),
             _ => self.make_token(TokenKind::Ident(ident)),
@@ -570,6 +575,9 @@ mod tests {
             TokenKind::FloatT => "float".len(),
             TokenKind::IntT => "int".len(),
             TokenKind::StringT => "string".len(),
+            TokenKind::BoolT => "bool".len(),
+            TokenKind::True => "true".len(),
+            TokenKind::False => "false".len(),
             TokenKind::Alias => "alias".len(),
             TokenKind::Fn => "fn".len(),
             TokenKind::If => "if".len(),
@@ -578,6 +586,8 @@ mod tests {
             TokenKind::Do => "do".len(),
             TokenKind::Archetype => "archetype".len(),
             TokenKind::Return => "return".len(),
+            TokenKind::Break => "break".len(),
+            TokenKind::Continue => "continue".len(),
             _ => 1,
         }
     }
@@ -707,6 +717,15 @@ mod tests {
     }
 
     #[test]
+    fn bool_keyword_and_literals() {
+        use TokenKind::*;
+        let mut lexer = Lexer::new("test", "bool true false");
+        assert_eq!(tok(BoolT, 1, 1, 0), lexer.next_token());
+        assert_eq!(tok(True, 1, 6, 5), lexer.next_token());
+        assert_eq!(tok(False, 1, 11, 10), lexer.next_token());
+    }
+
+    #[test]
     fn class_expression_keywords() {
         use TokenKind::*;
         let mut lexer = Lexer::new("test", "self dynamic_cast");
@@ -719,6 +738,14 @@ mod tests {
         use TokenKind::*;
         let mut lexer = Lexer::new("test", "do");
         assert_eq!(tok(Do, 1, 1, 0), lexer.next_token());
+    }
+
+    #[test]
+    fn loop_control_keywords() {
+        use TokenKind::*;
+        let mut lexer = Lexer::new("test", "break continue");
+        assert_eq!(tok(Break, 1, 1, 0), lexer.next_token());
+        assert_eq!(tok(Continue, 1, 7, 6), lexer.next_token());
     }
 
     #[test]

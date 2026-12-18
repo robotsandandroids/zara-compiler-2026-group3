@@ -105,12 +105,13 @@ pub struct ParseOutput {
 enum Assoc {
     Left,
     Right,
+    None,
 }
 
 fn precedence(op: &str) -> Option<(u8, Assoc)> {
     match op {
         "=" | "+=" | "-=" | "*=" | "/=" => Some((1, Assoc::Right)),
-        "==" | "!=" | "<" | ">" | "<=" | ">=" => Some((2, Assoc::Left)),
+        "==" | "!=" | "<" | ">" | "<=" | ">=" => Some((2, Assoc::None)),
         "+" | "-" => Some((3, Assoc::Left)),
         "*" | "/" => Some((4, Assoc::Left)),
         _ => None,
@@ -442,6 +443,7 @@ impl<'a> Parser<'a> {
             TokenKind::IntT => Type::Int,
             TokenKind::StringT => Type::String,
             TokenKind::FloatT => Type::Float,
+            TokenKind::BoolT => Type::Bool,
             TokenKind::Ident(name) => Type::Named(name.clone()),
             _ => return Err(self.unexpected_token(&token)),
         };
@@ -486,6 +488,7 @@ impl<'a> Parser<'a> {
                 | TokenKind::IntT
                 | TokenKind::StringT
                 | TokenKind::FloatT
+                | TokenKind::BoolT
                 | TokenKind::Ident(_)
         )
     }
@@ -558,6 +561,16 @@ impl<'a> Parser<'a> {
             Some(TokenKind::Do) => self.parse_do_while(),
             Some(TokenKind::For) => self.parse_for(),
             Some(TokenKind::Return) => self.parse_return(),
+            Some(TokenKind::Break) => {
+                let tok = self.expect(TokenKind::Break)?;
+                self.expect(TokenKind::SemiColon)?;
+                Ok(Node::new(StmtKind::Break, tok.pos))
+            }
+            Some(TokenKind::Continue) => {
+                let tok = self.expect(TokenKind::Continue)?;
+                self.expect(TokenKind::SemiColon)?;
+                Ok(Node::new(StmtKind::Continue, tok.pos))
+            }
             Some(TokenKind::Alias) => {
                 let pos = self.peek_pos().unwrap_or(Location { row: 0, col: 0 });
                 self.next_token();
@@ -836,6 +849,14 @@ impl<'a> Parser<'a> {
 
                 while let Some(&(top_str, _)) = ops.last() {
                     let (top_prec, top_assoc) = precedence(top_str).unwrap();
+                    if top_prec == in_prec && matches!(in_assoc, Assoc::None) {
+                        let tok = self.next_token().unwrap();
+                        return Err(ParseError::Message {
+                            message: "comparison operators cannot be chained".to_string(),
+                            src: self.lexer.named_source(),
+                            span: (tok.offset, tok.end_offset - tok.offset).into(),
+                        });
+                    }
                     let should_reduce = top_prec > in_prec
                         || (top_prec == in_prec && matches!(top_assoc, Assoc::Left));
                     if should_reduce {
@@ -1074,6 +1095,8 @@ impl<'a> Parser<'a> {
                 self.record("shift string", "string");
                 Ok(Node::new(ExprKind::StringLit(s), token.pos))
             }
+            TokenKind::True => Ok(Node::new(ExprKind::BoolLit(true), token.pos)),
+            TokenKind::False => Ok(Node::new(ExprKind::BoolLit(false), token.pos)),
             TokenKind::Ident(name) => {
                 self.record(format!("shift ident({name})"), &name);
                 Ok(Node::new(ExprKind::Variable(name), token.pos))
@@ -1130,6 +1153,9 @@ fn token_name(kind: TokenKind) -> String {
         TokenKind::Int(s) => format!("int({s})"),
         TokenKind::Float(s) => format!("float({s})"),
         TokenKind::String(_) => "string".to_string(),
+        TokenKind::BoolT => "bool_t".to_string(),
+        TokenKind::True => "true".to_string(),
+        TokenKind::False => "false".to_string(),
         TokenKind::Eof => "EOF".to_string(),
         TokenKind::LParen => "(".into(),
         TokenKind::RParen => ")".into(),
@@ -1156,6 +1182,8 @@ fn token_name(kind: TokenKind) -> String {
         TokenKind::For => "for".into(),
         TokenKind::Fn => "fn".into(),
         TokenKind::Return => "return".into(),
+        TokenKind::Break => "break".into(),
+        TokenKind::Continue => "continue".into(),
         TokenKind::Class => "class".into(),
         TokenKind::New => "new".into(),
         TokenKind::SelfKw => "self".into(),
@@ -1189,6 +1217,7 @@ fn summarize_expr(e: &ExprNode) -> String {
         ExprKind::IntLit(n) => n.to_string(),
         ExprKind::FloatLit(n) => n.to_string(),
         ExprKind::StringLit(_) => "\"…\"".into(),
+        ExprKind::BoolLit(value) => value.to_string(),
         ExprKind::ArrayLit(_) => "[...]".into(),
         ExprKind::Variable(s) => s.clone(),
         ExprKind::SelfRef => "self".into(),

@@ -10,10 +10,10 @@ nonterminals VarDecl VarDeclCore DeclaratorList Declarator Assign AssignCore Exp
 nonterminals IfStmt WhileStmt DoWhileStmt ForStmt ForInit ForUpdate InitOpt
 nonterminals Expr CmpExpr AddExpr MulExpr Unary Primary ArgsOpt Args
 
-terminals IF ELSE WHILE DO FOR RETURN FN ALIAS
-terminals INT_T FLOAT_T STRING_T VOID_T
+terminals IF ELSE WHILE DO FOR RETURN BREAK CONTINUE FN ALIAS
+terminals INT_T FLOAT_T STRING_T BOOL_T VOID_T
 terminals CLASS ARCHETYPE IMPL EXTENDS NEW
-terminals IDENT INT_LIT FLOAT_LIT STRING_LIT
+terminals IDENT INT_LIT FLOAT_LIT STRING_LIT TRUE FALSE
 terminals LPAREN RPAREN LBRACE RBRACE LBRACK RBRACK
 terminals SEMI COMMA DOT ASSIGN PLUSEQ MINUSEQ STAREQ SLASHEQ
 terminals PLUS MINUS STAR SLASH PLUSPLUS MINUSMINUS
@@ -51,6 +51,8 @@ Stmt --> VarDecl:v { v.value }
 Stmt --> Assign:a { a.value }
 Stmt --> ExprStmt:e { e.value }
 Stmt --> ReturnStmt:r { r.value }
+Stmt --> BREAK SEMI { Ast::Break }
+Stmt --> CONTINUE SEMI { Ast::Continue }
 Stmt --> IfStmt:i { i.value }
 Stmt --> WhileStmt:w { w.value }
 Stmt --> DoWhileStmt:d { d.value }
@@ -61,6 +63,7 @@ Block --> LBRACE StmtList:s RBRACE { Ast::Block(s.value.into_list()) }
 Type --> INT_T:t { t.value }
 Type --> FLOAT_T:t { t.value }
 Type --> STRING_T:t { t.value }
+Type --> BOOL_T:t { t.value }
 Type --> VOID_T:t { t.value }
 Type --> IDENT:n { Ast::Type(n.value.into_ident()) }
 
@@ -141,6 +144,8 @@ Unary --> Primary:e { e.value }
 Primary --> INT_LIT:i { i.value }
 Primary --> FLOAT_LIT:f { f.value }
 Primary --> STRING_LIT:s { s.value }
+Primary --> TRUE { Ast::Bool(true) }
+Primary --> FALSE { Ast::Bool(false) }
 Primary --> IDENT:n { Ast::Var(n.value.into_ident()) }
 Primary --> LPAREN Expr:e RPAREN { e.value }
 Primary --> IDENT:n LPAREN ArgsOpt:a RPAREN { Ast::Call { callee: Box::new(Ast::Var(n.value.into_ident())), args: a.value.into_list() } }

@@ -46,7 +46,7 @@ impl ScopeArena {
         let id = ScopeId(self.scopes.len());
         self.scopes.push(new_scope);
         self.current = id;
-        
+
         id
     }
     //exit the  current scope -- return to the parent scope
@@ -60,14 +60,12 @@ impl ScopeArena {
     }
     //declare symbols in the current scope and we return false if it already exists
     pub fn declare(&mut self, name: String, info: SymbolInfo) -> bool {
-        self.scopes[self.current.0]
-            .symbols
-            .add(name, info)
+        self.scopes[self.current.0].symbols.add(name, info)
     }
     //lexical scoping resolution
     pub fn lookup(&mut self, name: &str) -> Option<SymbolInfo> {
         let mut id = Some(self.current);
-        while let  Some(scope_id) = id {
+        while let Some(scope_id) = id {
             let scope = &self.scopes[scope_id.0];
 
             if let Some(info) = scope.symbols.retrieve(name) {
@@ -79,16 +77,12 @@ impl ScopeArena {
     }
     //lookup the symbol only in the current scope
     pub fn lookup_current(&mut self, name: &str) -> Option<&SymbolInfo> {
-        self.scopes[self.current.0]
-            .symbols
-            .retrieve(name)
+        self.scopes[self.current.0].symbols.retrieve(name)
     }
 
     //check whether a symbol exists in the current scope
     pub fn contains_current(&self, name: &str) -> bool {
-        self.scopes[self.current.0]
-            .symbols
-            .search(name)
+        self.scopes[self.current.0].symbols.search(name)
     }
 }
 
@@ -97,7 +91,6 @@ impl Default for ScopeArena {
         Self::new()
     }
 }
-
 
 #[cfg(test)]
 mod tests {
@@ -155,10 +148,7 @@ mod tests {
 
         let symbol = arena.lookup("age").unwrap();
 
-        assert!(matches!(
-            symbol.value.as_ref(),
-            Some(Value::Int(20))
-        ));
+        assert!(matches!(symbol.value.as_ref(), Some(Value::Int(20))));
     }
 
     #[test]
@@ -186,19 +176,13 @@ mod tests {
 
         let inner = arena.lookup("age").unwrap();
 
-        assert!(matches!(
-            inner.value.as_ref(),
-            Some(Value::Int(30))
-        ));
+        assert!(matches!(inner.value.as_ref(), Some(Value::Int(30))));
 
         arena.exit_scope();
 
         let outer = arena.lookup("age").unwrap();
 
-        assert!(matches!(
-            outer.value.as_ref(),
-            Some(Value::Int(20))
-        ));
+        assert!(matches!(outer.value.as_ref(), Some(Value::Int(20))));
     }
 
     #[test]
@@ -222,4 +206,3 @@ mod tests {
         assert_eq!(arena.current_scope(), ScopeId(0));
     }
 }
-

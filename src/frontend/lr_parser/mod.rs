@@ -118,6 +118,56 @@ mod tests {
     }
 
     #[test]
+    fn parses_break_and_continue() {
+        use crate::frontend::parser::ast::{DeclKind, StmtKind};
+
+        let program = parse(
+            "test",
+            "fn void main() { while (1) { break; } do { continue; } while (1); for (; 1; ) { break; } }",
+        )
+        .unwrap();
+        let DeclKind::Function(function) = &program[0].kind else {
+            panic!("expected a function");
+        };
+        let body = function.body.as_ref().expect("function body");
+        let StmtKind::Block(statements) = &body.kind else {
+            panic!("expected a block");
+        };
+        assert!(matches!(
+            &statements[0].kind,
+            StmtKind::While { body, .. }
+                if matches!(&body.kind, StmtKind::Block(inner) if matches!(inner[0].kind, StmtKind::Break))
+        ));
+        assert!(matches!(
+            &statements[1].kind,
+            StmtKind::DoWhile { body, .. }
+                if matches!(&body.kind, StmtKind::Block(inner) if matches!(inner[0].kind, StmtKind::Continue))
+        ));
+    }
+
+    #[test]
+    fn parses_bool_type_and_literals() {
+        use crate::frontend::parser::ast::{ExprKind, StmtKind, Type};
+
+        let program = parse("test", "fn void main() { bool flag = true; }").unwrap();
+        let crate::frontend::parser::ast::DeclKind::Function(function) = &program[0].kind else {
+            panic!("expected a function");
+        };
+        let body = function.body.as_ref().expect("function body");
+        let StmtKind::Block(statements) = &body.kind else {
+            panic!("expected a block");
+        };
+        assert!(matches!(
+            &statements[0].kind,
+            StmtKind::VarDecl {
+                ty: Type::Bool,
+                init: Some(init),
+                ..
+            } if matches!(init.kind, ExprKind::BoolLit(true))
+        ));
+    }
+
+    #[test]
     fn parses_type_alias_and_function() {
         let source = "alias Age = int;\nfn void main() { Age x = 20; writeln(x); }";
         let program = parse("test", source).unwrap();
@@ -169,5 +219,14 @@ fn void main() {
         assert_eq!(program.len(), 1);
         assert!(parse("test", "fn void main() { int p = &1; }").is_err());
         assert!(parse("test", "fn void main() { int p = a & b; }").is_err());
+    }
+
+    #[test]
+    fn rejects_chained_comparisons_and_allows_parenthesised_comparisons() {
+        assert!(parse("test", "fn void main() { bool x = a < b < c; }").is_err());
+        assert!(parse("test", "fn void main() { bool x = a == b == c; }").is_err());
+        assert!(parse("test", "fn void main() { bool x = a < b == c; }").is_err());
+        assert!(parse("test", "fn void main() { bool x = a == b < c; }").is_err());
+        assert!(parse("test", "fn void main() { bool x = (a < b) < c; }").is_ok());
     }
 }

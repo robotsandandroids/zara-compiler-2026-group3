@@ -87,6 +87,18 @@ pub enum ParseError {
         span: SourceSpan,
     },
 
+    #[error("comparison operators cannot be chained")]
+    #[diagnostic(
+        code(parser::chained_comparison),
+        help("parenthesise one of the comparisons, e.g. `(a < b) < c`")
+    )]
+    ChainedComparison {
+        #[source_code]
+        src: NamedSource<String>,
+        #[label("unexpected chained comparison operator")]
+        span: SourceSpan,
+    },
+
     #[error(transparent)]
     #[diagnostic(transparent)]
     Lex(Box<LexError>),
@@ -364,6 +376,7 @@ impl<'a> Parser<'a> {
             TokenKind::IntT => Type::Int,
             TokenKind::FloatT => Type::Float,
             TokenKind::StringT => Type::String,
+            TokenKind::BoolT => Type::Bool,
             TokenKind::Ident(name) => Type::Named(name),
             _ => return Err(self.unexpected_token(&token)),
         };
@@ -409,9 +422,13 @@ impl<'a> Parser<'a> {
     /// pointer or array suffixes in between.
     fn looks_like_var_decl(&mut self) -> bool {
         match self.peek_kind() {
-            Some(TokenKind::VoidT | TokenKind::IntT | TokenKind::FloatT | TokenKind::StringT) => {
-                true
-            }
+            Some(
+                TokenKind::VoidT
+                | TokenKind::IntT
+                | TokenKind::FloatT
+                | TokenKind::StringT
+                | TokenKind::BoolT,
+            ) => true,
             Some(TokenKind::Ident(_)) => {
                 let mut index = 1;
                 loop {
@@ -613,6 +630,16 @@ impl<'a> Parser<'a> {
                 let token = self.next_token().expect("return token was peeked");
                 self.parse_return_stmt(token)
             }
+            Some(TokenKind::Break) => {
+                let token = self.next_token().expect("break token was peeked");
+                self.expect(TokenKind::SemiColon)?;
+                Ok(Node::new(StmtKind::Break, token.pos))
+            }
+            Some(TokenKind::Continue) => {
+                let token = self.next_token().expect("continue token was peeked");
+                self.expect(TokenKind::SemiColon)?;
+                Ok(Node::new(StmtKind::Continue, token.pos))
+            }
             Some(TokenKind::Alias) => {
                 let (pos, name, ty) = self.parse_type_alias_parts()?;
                 Ok(Node::new(StmtKind::TypeAlias { name, ty }, pos))
@@ -775,6 +802,18 @@ impl<'a> Parser<'a> {
                 },
                 pos,
             );
+
+            if is_comparison(op)
+                && let Some(next_kind) = self.peek_kind()
+                && infix_binding_power(&next_kind)
+                    .is_some_and(|(next_op, _, _)| is_comparison(next_op))
+            {
+                let next_tok = self.next_token().expect("comparison token was peeked");
+                return Err(ParseError::ChainedComparison {
+                    src: self.lexer.named_source(),
+                    span: self.token_span(&next_tok),
+                });
+            }
         }
 
         Ok(lhs)
@@ -816,6 +855,8 @@ impl<'a> Parser<'a> {
                 Ok(Node::new(ExprKind::FloatLit(value), token.pos))
             }
             TokenKind::String(s) => Ok(Node::new(ExprKind::StringLit(s), token.pos)),
+            TokenKind::True => Ok(Node::new(ExprKind::BoolLit(true), token.pos)),
+            TokenKind::False => Ok(Node::new(ExprKind::BoolLit(false), token.pos)),
             TokenKind::Ident(name) => Ok(Node::new(ExprKind::Variable(name), token.pos)),
             TokenKind::SelfKw => Ok(Node::new(ExprKind::SelfRef, token.pos)),
             TokenKind::New => {
@@ -955,14 +996,23 @@ fn compound_assign_op(kind: &TokenKind) -> Option<CompoundAssignOp> {
     }
 }
 
+fn is_comparison(op: BinaryOp) -> bool {
+    matches!(
+        op,
+        BinaryOp::Eq | BinaryOp::Ne | BinaryOp::Lt | BinaryOp::Le | BinaryOp::Gt | BinaryOp::Ge
+    )
+}
+
 /// Returns the operator and its left/right binding powers.
 ///
 /// Higher binding powers bind tighter. The right binding power is one greater
 /// than the left so operators at the same precedence parse left-associatively.
+/// Comparison operators all share the same precedence and are non-associative,
+/// matching `CmpExpr` in `zara_lr.grammar`.
 fn infix_binding_power(kind: &TokenKind) -> Option<(BinaryOp, u8, u8)> {
     let (op, lbp, rbp) = match kind {
-        TokenKind::EqualEqual => (BinaryOp::Eq, 1, 2),
-        TokenKind::BangEqual => (BinaryOp::Ne, 1, 2),
+        TokenKind::EqualEqual => (BinaryOp::Eq, 3, 4),
+        TokenKind::BangEqual => (BinaryOp::Ne, 3, 4),
         TokenKind::Less => (BinaryOp::Lt, 3, 4),
         TokenKind::LessEqual => (BinaryOp::Le, 3, 4),
         TokenKind::Greater => (BinaryOp::Gt, 3, 4),
@@ -1143,6 +1193,24 @@ mod tests {
                     ty: Type::String,
                     name: "name".to_string(),
                     init: None,
+                },
+                loc(1, 1),
+            ),
+            nodes[0]
+        );
+    }
+
+    #[test]
+    fn parse_bool_var_decl() {
+        let test_str = "bool flag = true;";
+        let mut parser = Parser::new(Lexer::new("test", test_str));
+        let nodes = parser.parse();
+        assert_eq!(
+            ast(
+                VarDecl {
+                    ty: Type::Bool,
+                    name: "flag".to_string(),
+                    init: Some(ast(BoolLit(true), loc(1, 13))),
                 },
                 loc(1, 1),
             ),
@@ -1746,6 +1814,42 @@ mod tests {
             panic!("expected a block body");
         };
         assert_eq!(stmts.len(), 7);
+    }
+
+    #[test]
+    fn parse_break_and_continue_in_loops() {
+        let source = r#"fn void main() {
+            while (1) { break; }
+            do { continue; } while (1);
+            for (;;) { break; }
+        }"#;
+        let program = parse("test", source).unwrap();
+        let DeclKind::Function(function) = &program[0].kind else {
+            panic!("expected a function");
+        };
+        let Some(Node {
+            kind: StmtKind::Block(stmts),
+            ..
+        }) = &function.body
+        else {
+            panic!("expected a block body");
+        };
+
+        assert!(matches!(
+            &stmts[0].kind,
+            StmtKind::While { body, .. }
+                if matches!(&body.kind, StmtKind::Block(inner) if matches!(inner[0].kind, StmtKind::Break))
+        ));
+        assert!(matches!(
+            &stmts[1].kind,
+            StmtKind::DoWhile { body, .. }
+                if matches!(&body.kind, StmtKind::Block(inner) if matches!(inner[0].kind, StmtKind::Continue))
+        ));
+        assert!(matches!(
+            &stmts[2].kind,
+            StmtKind::For { body, .. }
+                if matches!(&body.kind, StmtKind::Block(inner) if matches!(inner[0].kind, StmtKind::Break))
+        ));
     }
 
     #[test]
@@ -2354,5 +2458,47 @@ fn void main() {
                 "wrong span for `{source}`"
             );
         }
+    }
+
+    #[test]
+    fn rejects_chained_comparisons_and_allows_parenthesised_comparisons() {
+        for source in [
+            "fn void main() { bool x = a < b < c; }",
+            "fn void main() { bool x = a == b == c; }",
+            "fn void main() { bool x = a < b == c; }",
+            "fn void main() { bool x = a == b < c; }",
+        ] {
+            let err = parse("test", source).unwrap_err();
+            assert!(
+                matches!(err, ParseError::ChainedComparison { .. }),
+                "expected ChainedComparison for `{source}`, got {err:?}"
+            );
+        }
+
+        let valid = "fn void main() { bool x = (a < b) < c; }";
+        let program = parse("test", valid).unwrap();
+        let DeclKind::Function(func) = &program[0].kind else {
+            panic!("expected function");
+        };
+        let StmtKind::Block(stmts) = &func.body.as_ref().unwrap().kind else {
+            panic!("expected block");
+        };
+        let StmtKind::VarDecl {
+            init: Some(init), ..
+        } = &stmts[0].kind
+        else {
+            panic!("expected var decl with init");
+        };
+        assert!(matches!(
+            &init.kind,
+            Binary {
+                op: BinaryOp::Lt,
+                left,
+                right,
+            } if matches!(
+                &left.kind,
+                Binary { op: BinaryOp::Lt, .. }
+            ) && matches!(&right.kind, Variable(name) if name == "c")
+        ));
     }
 }
