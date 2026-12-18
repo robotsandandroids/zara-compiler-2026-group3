@@ -261,7 +261,6 @@ impl<'a> Parser<'a> {
     }
 
     //  program or declarations
-
     fn parse_program_inner(&mut self) -> Result<Program, ParseError> {
         let mut decls = Vec::new();
         while let Some(kind) = self.peek_kind() {
@@ -269,74 +268,7 @@ impl<'a> Parser<'a> {
                 self.next_token();
                 break;
             }
-            // Full Zara programs start with declarations. If we see statement-style
-            // input (e.g. a demo snippet), parse statements and wrap them in a
-            // synthetic function so the same bottom-up engine can be demonstrated.
-            if matches!(
-                kind,
-                TokenKind::Fn
-                    | TokenKind::Archetype
-                    | TokenKind::Class
-                    | TokenKind::Impl
-                    | TokenKind::Alias
-            ) {
-                decls.push(self.parse_declaration()?);
-            } else if self.looks_like_var_decl()
-                || matches!(
-                    kind,
-                    TokenKind::If
-                        | TokenKind::While
-                        | TokenKind::Do
-                        | TokenKind::For
-                        | TokenKind::Return
-                        | TokenKind::Break
-                        | TokenKind::Continue
-                        | TokenKind::LBrace
-                        | TokenKind::Ident(_)
-                        | TokenKind::Int(_)
-                        | TokenKind::Float(_)
-                        | TokenKind::String(_)
-                        | TokenKind::True
-                        | TokenKind::False
-                        | TokenKind::SelfKw
-                        | TokenKind::New
-                        | TokenKind::DynamicCast
-                        | TokenKind::LParen
-                        | TokenKind::LBrack
-                        | TokenKind::Minus
-                )
-            {
-                let pos = self.peek_pos().unwrap_or(Location { row: 0, col: 0 });
-                let mut stmts = Vec::new();
-                while let Some(k) = self.peek_kind() {
-                    if k == TokenKind::Eof {
-                        self.next_token();
-                        break;
-                    }
-                    if matches!(
-                        k,
-                        TokenKind::Fn | TokenKind::Archetype | TokenKind::Class | TokenKind::Impl
-                    ) {
-                        break;
-                    }
-                    stmts.push(self.parse_statement()?);
-                }
-                self.record(
-                    "reduce Stmt* -> synthetic main() (demo mode)",
-                    format!("{} stmts", stmts.len()),
-                );
-                decls.push(Node::new(
-                    DeclKind::Function(FunctionDecl {
-                        name: "__demo__".to_string(),
-                        return_type: Type::Void,
-                        params: Vec::new(),
-                        body: Some(Node::new(StmtKind::Block(stmts), pos)),
-                    }),
-                    pos,
-                ));
-            } else {
-                decls.push(self.parse_declaration()?);
-            }
+            decls.push(self.parse_declaration()?);
         }
         self.record(
             "reduce Decl* EOF -> Program",

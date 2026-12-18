@@ -113,6 +113,38 @@ fn void main() {
     }
 
     #[test]
+    fn top_level_statements_are_rejected_consistently() {
+        // Declaration-only file policy.
+        let cases = [
+            "int x = 1;",
+            "x = 1;",
+            "return 1;",
+            "if (true) { return 1; }",
+        ];
+
+        for source in cases {
+            assert!(
+                parser::parse("test", source).is_err(),
+                "rd should reject top-level statement: {source}"
+            );
+            assert!(
+                lr_parser::parse("test", source).is_err(),
+                "lr should reject top-level statement: {source}"
+            );
+            assert!(
+                bottom_up::parse_with_trace("test", source).is_err(),
+                "bu should reject top-level statement: {source}"
+            );
+        }
+
+        // Sanity: declarations still parse.
+        let ok = "alias Age = int;\nfn void main() { int x = 1; }";
+        parser::parse("test", ok).unwrap();
+        lr_parser::parse("test", ok).unwrap();
+        bottom_up::parse_with_trace("test", ok).unwrap();
+    }
+
+    #[test]
     fn parsers_reject_chained_comparisons_and_share_ast_when_parenthesised() {
         for invalid in [
             "fn void main() { bool x = a < b < c; }",
