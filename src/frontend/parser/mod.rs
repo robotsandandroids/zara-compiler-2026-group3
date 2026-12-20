@@ -2427,6 +2427,15 @@ fn void main() {
     }
 
     #[test]
+    fn rejects_top_level_statements() {
+        let err = parse("test", "int x = 1;").unwrap_err();
+        assert!(matches!(err, ParseError::UnexpectedToken { .. }));
+
+        let err = parse("test", "x = 1;").unwrap_err();
+        assert!(matches!(err, ParseError::UnexpectedToken { .. }));
+    }
+
+    #[test]
     fn rejects_invalid_assignment_targets_and_accepts_valid_lvalues() {
         let valid = "fn void main() { self.x = 1; arr[i] = 2; p.x = 3; }";
         assert!(parse("test", valid).is_ok());
