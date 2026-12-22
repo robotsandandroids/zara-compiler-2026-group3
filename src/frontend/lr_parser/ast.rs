@@ -67,7 +67,7 @@ pub enum Ast {
         update: Box<Ast>,
         body: Box<Ast>,
     },
-    Return(Box<Ast>),
+    Return(Option<Box<Ast>>),
     Break,
     Continue,
     Function {

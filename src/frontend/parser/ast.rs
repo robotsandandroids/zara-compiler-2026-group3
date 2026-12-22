@@ -79,7 +79,7 @@ pub enum StmtKind {
     Empty,
     Break,
     Continue,
-    Return(ExprNode),
+    Return(Option<ExprNode>),
     VarDecl {
         ty: Type,
         name: String,

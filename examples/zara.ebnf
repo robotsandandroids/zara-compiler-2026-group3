@@ -38,7 +38,7 @@ statement = ";"
           | "break" ";"
           | "continue" ";"
           | variable_declaration
-          | "return" expression ";"
+          | "return" [ expression ] ";"
           | expression ";" ;
 
 # Blocks are statements of their own, as in C

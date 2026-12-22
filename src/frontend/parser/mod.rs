@@ -507,7 +507,11 @@ impl<'a> Parser<'a> {
 
     fn parse_return_stmt(&mut self, return_token: Token) -> Result<StmtNode, ParseError> {
         debug_assert!(return_token.kind == TokenKind::Return);
-        let expr = self.parse_expr()?;
+        let expr = if self.peek_kind() == Some(TokenKind::SemiColon) {
+            None
+        } else {
+            Some(self.parse_expr()?)
+        };
         self.expect(TokenKind::SemiColon)?;
         Ok(Node::new(StmtKind::Return(expr), return_token.pos))
     }
@@ -1059,7 +1063,7 @@ mod tests {
         let nodes = parser.parse();
         assert_eq!(
             ast(
-                Return(ast(IntLit(69), Location { row: 1, col: 8 })),
+                Return(Some(ast(IntLit(69), Location { row: 1, col: 8 }))),
                 Location { row: 1, col: 1 }
             ),
             nodes[0]
@@ -1073,11 +1077,19 @@ mod tests {
         let nodes = parser.parse();
         assert_eq!(
             ast(
-                Return(ast(FloatLit(2.5), Location { row: 1, col: 8 })),
+                Return(Some(ast(FloatLit(2.5), Location { row: 1, col: 8 }))),
                 Location { row: 1, col: 1 }
             ),
             nodes[0]
         );
+    }
+
+    #[test]
+    fn parse_bare_return_stmt() {
+        let test_str = "return;";
+        let mut parser = Parser::new(Lexer::new("test", test_str));
+        let nodes = parser.parse();
+        assert_eq!(ast(Return(None), loc(1, 1)), nodes[0]);
     }
 
     #[test]
@@ -1087,7 +1099,7 @@ mod tests {
         let nodes = parser.parse();
         assert_eq!(
             ast(
-                Return(binary(
+                Return(Some(binary(
                     BinaryOp::Add,
                     ast(IntLit(1), loc(1, 8)),
                     binary(
@@ -1097,7 +1109,7 @@ mod tests {
                         loc(1, 12),
                     ),
                     loc(1, 8),
-                )),
+                ))),
                 loc(1, 1),
             ),
             nodes[0]
@@ -1111,7 +1123,7 @@ mod tests {
         let nodes = parser.parse();
         assert_eq!(
             ast(
-                Return(binary(
+                Return(Some(binary(
                     BinaryOp::Sub,
                     binary(
                         BinaryOp::Sub,
@@ -1121,7 +1133,7 @@ mod tests {
                     ),
                     ast(IntLit(3), loc(1, 16)),
                     loc(1, 8),
-                )),
+                ))),
                 loc(1, 1),
             ),
             nodes[0]
@@ -1243,12 +1255,12 @@ mod tests {
         let nodes = parser.parse();
         assert_eq!(
             ast(
-                Return(binary(
+                Return(Some(binary(
                     BinaryOp::Add,
                     ast(Variable("x".to_string()), loc(1, 8)),
                     ast(Variable("y".to_string()), loc(1, 12)),
                     loc(1, 8),
-                )),
+                ))),
                 loc(1, 1),
             ),
             nodes[0]
@@ -1351,7 +1363,7 @@ mod tests {
         let nodes = parser.parse();
         assert_eq!(
             ast(
-                Return(binary(
+                Return(Some(binary(
                     BinaryOp::Mul,
                     ast(
                         Unary {
@@ -1367,7 +1379,7 @@ mod tests {
                     ),
                     ast(IntLit(3), loc(1, 19)),
                     loc(1, 8),
-                )),
+                ))),
                 loc(1, 1),
             ),
             nodes[0]

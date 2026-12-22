@@ -168,6 +168,21 @@ mod tests {
     }
 
     #[test]
+    fn parses_bare_return() {
+        use crate::frontend::parser::ast::{DeclKind, StmtKind};
+
+        let program = parse("test", "fn void main() { return; }").unwrap();
+        let DeclKind::Function(function) = &program[0].kind else {
+            panic!("expected a function");
+        };
+        let body = function.body.as_ref().expect("function body");
+        let StmtKind::Block(statements) = &body.kind else {
+            panic!("expected a block");
+        };
+        assert!(matches!(&statements[0].kind, StmtKind::Return(None)));
+    }
+
+    #[test]
     fn parses_type_alias_and_function() {
         let source = "alias Age = int;\nfn void main() { Age x = 20; writeln(x); }";
         let program = parse("test", source).unwrap();

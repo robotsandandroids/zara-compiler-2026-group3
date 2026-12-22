@@ -627,9 +627,13 @@ impl<'a> Parser<'a> {
 
     fn parse_return(&mut self) -> Result<StmtNode, ParseError> {
         let tok = self.expect(TokenKind::Return)?;
-        let expr = self.parse_expression()?;
+        let expr = if matches!(self.peek_kind(), Some(TokenKind::SemiColon)) {
+            None
+        } else {
+            Some(self.parse_expression()?)
+        };
         self.expect(TokenKind::SemiColon)?;
-        self.record("reduce return Expr ; -> Stmt", "return");
+        self.record("reduce return Expr? ; -> Stmt", "return");
         Ok(Node::new(StmtKind::Return(expr), tok.pos))
     }
 
