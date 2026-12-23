@@ -304,12 +304,18 @@ fn to_binary_op(op: &str) -> Result<BinaryOp, ConvertError> {
         "-" => Ok(BinaryOp::Sub),
         "*" => Ok(BinaryOp::Mul),
         "/" => Ok(BinaryOp::Div),
+        "%" => Ok(BinaryOp::Mod),
         "==" => Ok(BinaryOp::Eq),
         "!=" => Ok(BinaryOp::Ne),
         "<" => Ok(BinaryOp::Lt),
         "<=" => Ok(BinaryOp::Le),
         ">" => Ok(BinaryOp::Gt),
         ">=" => Ok(BinaryOp::Ge),
+        "&&" => Ok(BinaryOp::And),
+        "||" => Ok(BinaryOp::Or),
+        "&" => Ok(BinaryOp::BitAnd),
+        "|" => Ok(BinaryOp::BitOr),
+        "^" => Ok(BinaryOp::BitXor),
         other => Err(ConvertError::operator("binary", other)),
     }
 }
@@ -319,6 +325,7 @@ fn to_unary_op(op: &str) -> Result<UnaryOp, ConvertError> {
         "+" => Ok(UnaryOp::Pos),
         "-" => Ok(UnaryOp::Neg),
         "!" => Ok(UnaryOp::Not),
+        "~" => Ok(UnaryOp::BitNot),
         other => Err(ConvertError::operator("unary", other)),
     }
 }

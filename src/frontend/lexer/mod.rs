@@ -320,7 +320,11 @@ impl<'a> Lexer<'a> {
         let c = self.advance();
         match c {
             ',' => self.make_token(TokenKind::Comma),
-            '&' => self.make_token(TokenKind::Amp),
+            '&' => self.check('&', TokenKind::Amp, TokenKind::AmpAmp),
+            '|' => self.check('|', TokenKind::Pipe, TokenKind::PipePipe),
+            '^' => self.make_token(TokenKind::Caret),
+            '~' => self.make_token(TokenKind::Tilde),
+            '%' => self.make_token(TokenKind::Percent),
             '.' => self.make_token(TokenKind::Dot),
             ';' => self.make_token(TokenKind::SemiColon),
             '(' => {
