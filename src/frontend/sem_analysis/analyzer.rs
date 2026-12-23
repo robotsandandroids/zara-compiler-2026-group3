@@ -165,7 +165,9 @@ impl Analyzer {
             StmtKind::Empty => {}
 
             StmtKind::Return(expr) => {
-                self.analyze_expr(expr);
+                if let Some(expr) = expr {
+                    self.analyze_expr(expr);
+                }
             }
 
             StmtKind::VarDecl { ty, name, init } => {
