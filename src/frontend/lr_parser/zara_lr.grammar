@@ -8,7 +8,7 @@ nonterminals Program DeclList Decl StmtList Stmt Block Function ParamsOpt Params
 nonterminals Type TypeAlias
 nonterminals VarDecl VarDeclCore DeclaratorList Declarator Assign AssignCore ExprStmt ReturnStmt
 nonterminals IfStmt WhileStmt DoWhileStmt ForStmt ForInit ForUpdate InitOpt
-nonterminals Expr CmpExpr AddExpr MulExpr Unary Primary ArgsOpt Args
+nonterminals Expr OrExpr AndExpr BitOrExpr BitXorExpr BitAndExpr CmpExpr AddExpr MulExpr Unary Primary ArgsOpt Args
 
 terminals IF ELSE WHILE DO FOR RETURN BREAK CONTINUE FN ALIAS
 terminals INT_T FLOAT_T STRING_T BOOL_T VOID_T
@@ -16,8 +16,8 @@ terminals CLASS ARCHETYPE IMPL EXTENDS NEW
 terminals IDENT INT_LIT FLOAT_LIT STRING_LIT TRUE FALSE
 terminals LPAREN RPAREN LBRACE RBRACE LBRACK RBRACK
 terminals SEMI COMMA DOT ASSIGN PLUSEQ MINUSEQ STAREQ SLASHEQ
-terminals PLUS MINUS STAR SLASH PLUSPLUS MINUSMINUS
-terminals EQEQ NEQ LT LE GT GE NOT AMP ILLEGAL
+terminals PLUS MINUS STAR SLASH PERCENT PLUSPLUS MINUSMINUS
+terminals EQEQ NEQ LT LE GT GE NOT AMP ANDAND PIPE OROR CARET TILDE ILLEGAL
 
 startsymbol Program
 
@@ -115,7 +115,22 @@ ForUpdate --> IDENT:n PLUSPLUS { Ast::PostfixUpdate { op: "++".into(), expr: Box
 ForUpdate --> IDENT:n MINUSMINUS { Ast::PostfixUpdate { op: "--".into(), expr: Box::new(Ast::Var(n.value.into_ident())) } }
 ForUpdate --> { Ast::Empty }
 
-Expr --> CmpExpr:e { e.value }
+Expr --> OrExpr:e { e.value }
+
+OrExpr --> OrExpr:l OROR AndExpr:r { Ast::Binary { op: "||".into(), left: Box::new(l.value), right: Box::new(r.value) } }
+OrExpr --> AndExpr:e { e.value }
+
+AndExpr --> AndExpr:l ANDAND BitOrExpr:r { Ast::Binary { op: "&&".into(), left: Box::new(l.value), right: Box::new(r.value) } }
+AndExpr --> BitOrExpr:e { e.value }
+
+BitOrExpr --> BitOrExpr:l PIPE BitXorExpr:r { Ast::Binary { op: "|".into(), left: Box::new(l.value), right: Box::new(r.value) } }
+BitOrExpr --> BitXorExpr:e { e.value }
+
+BitXorExpr --> BitXorExpr:l CARET BitAndExpr:r { Ast::Binary { op: "^".into(), left: Box::new(l.value), right: Box::new(r.value) } }
+BitXorExpr --> BitAndExpr:e { e.value }
+
+BitAndExpr --> BitAndExpr:l AMP CmpExpr:r { Ast::Binary { op: "&".into(), left: Box::new(l.value), right: Box::new(r.value) } }
+BitAndExpr --> CmpExpr:e { e.value }
 
 CmpExpr --> AddExpr:l GT AddExpr:r { Ast::Binary { op: ">".into(), left: Box::new(l.value), right: Box::new(r.value) } }
 CmpExpr --> AddExpr:l GE AddExpr:r { Ast::Binary { op: ">=".into(), left: Box::new(l.value), right: Box::new(r.value) } }
@@ -131,11 +146,13 @@ AddExpr --> MulExpr:e { e.value }
 
 MulExpr --> MulExpr:l STAR Unary:r { Ast::Binary { op: "*".into(), left: Box::new(l.value), right: Box::new(r.value) } }
 MulExpr --> MulExpr:l SLASH Unary:r { Ast::Binary { op: "/".into(), left: Box::new(l.value), right: Box::new(r.value) } }
+MulExpr --> MulExpr:l PERCENT Unary:r { Ast::Binary { op: "%".into(), left: Box::new(l.value), right: Box::new(r.value) } }
 MulExpr --> Unary:e { e.value }
 
 Unary --> PLUS Unary:e { Ast::Unary { op: "+".into(), expr: Box::new(e.value) } }
 Unary --> MINUS Unary:e { Ast::Unary { op: "-".into(), expr: Box::new(e.value) } }
 Unary --> NOT Unary:e { Ast::Unary { op: "!".into(), expr: Box::new(e.value) } }
+Unary --> TILDE Unary:e { Ast::Unary { op: "~".into(), expr: Box::new(e.value) } }
 Unary --> PLUSPLUS Unary:e { Ast::PrefixUpdate { op: "++".into(), expr: Box::new(e.value) } }
 Unary --> MINUSMINUS Unary:e { Ast::PrefixUpdate { op: "--".into(), expr: Box::new(e.value) } }
 Unary --> STAR Unary:e { Ast::Deref(Box::new(e.value)) }

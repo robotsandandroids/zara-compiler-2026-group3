@@ -1,6 +1,12 @@
 #[derive(PartialEq, Debug, Clone)]
 pub enum TokenKind {
     Amp,
+    AmpAmp,
+    Pipe,
+    PipePipe,
+    Caret,
+    Tilde,
+    Percent,
     SemiColon,
     LBrack,
     RBrack,

@@ -195,12 +195,18 @@ pub enum BinaryOp {
     Sub,
     Mul,
     Div,
+    Mod,
     Eq,
     Ne,
     Lt,
     Le,
     Gt,
     Ge,
+    And,
+    Or,
+    BitAnd,
+    BitOr,
+    BitXor,
 }
 
 #[derive(Debug, PartialEq, Clone, Copy)]
@@ -208,6 +214,7 @@ pub enum UnaryOp {
     Pos,
     Neg,
     Not,
+    BitNot,
 }
 
 #[derive(Debug, PartialEq, Clone, Copy)]

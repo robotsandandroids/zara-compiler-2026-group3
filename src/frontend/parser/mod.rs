@@ -11,7 +11,7 @@ use std::collections::VecDeque;
 use thiserror::Error;
 use utils::Location;
 
-const PREFIX_BINDING_POWER: u8 = 9;
+const PREFIX_BINDING_POWER: u8 = 17;
 
 #[derive(Error, Debug, Diagnostic)]
 pub enum ParseError {
@@ -923,6 +923,16 @@ impl<'a> Parser<'a> {
                     token.pos,
                 ))
             }
+            TokenKind::Tilde => {
+                let expr = self.parse_expr_bp(PREFIX_BINDING_POWER)?;
+                Ok(Node::new(
+                    ExprKind::Unary {
+                        op: UnaryOp::BitNot,
+                        expr: Box::new(expr),
+                    },
+                    token.pos,
+                ))
+            }
             TokenKind::Star => {
                 let expr = self.parse_expr_bp(PREFIX_BINDING_POWER)?;
                 Ok(Node::new(ExprKind::Deref(Box::new(expr)), token.pos))
@@ -1015,16 +1025,22 @@ fn is_comparison(op: BinaryOp) -> bool {
 /// matching `CmpExpr` in `zara_lr.grammar`.
 fn infix_binding_power(kind: &TokenKind) -> Option<(BinaryOp, u8, u8)> {
     let (op, lbp, rbp) = match kind {
-        TokenKind::EqualEqual => (BinaryOp::Eq, 3, 4),
-        TokenKind::BangEqual => (BinaryOp::Ne, 3, 4),
-        TokenKind::Less => (BinaryOp::Lt, 3, 4),
-        TokenKind::LessEqual => (BinaryOp::Le, 3, 4),
-        TokenKind::Greater => (BinaryOp::Gt, 3, 4),
-        TokenKind::GreaterEqual => (BinaryOp::Ge, 3, 4),
-        TokenKind::Plus => (BinaryOp::Add, 5, 6),
-        TokenKind::Minus => (BinaryOp::Sub, 5, 6),
-        TokenKind::Star => (BinaryOp::Mul, 7, 8),
-        TokenKind::Slash => (BinaryOp::Div, 7, 8),
+        TokenKind::PipePipe => (BinaryOp::Or, 1, 2),
+        TokenKind::AmpAmp => (BinaryOp::And, 3, 4),
+        TokenKind::Pipe => (BinaryOp::BitOr, 5, 6),
+        TokenKind::Caret => (BinaryOp::BitXor, 7, 8),
+        TokenKind::Amp => (BinaryOp::BitAnd, 9, 10),
+        TokenKind::EqualEqual => (BinaryOp::Eq, 11, 12),
+        TokenKind::BangEqual => (BinaryOp::Ne, 11, 12),
+        TokenKind::Less => (BinaryOp::Lt, 11, 12),
+        TokenKind::LessEqual => (BinaryOp::Le, 11, 12),
+        TokenKind::Greater => (BinaryOp::Gt, 11, 12),
+        TokenKind::GreaterEqual => (BinaryOp::Ge, 11, 12),
+        TokenKind::Plus => (BinaryOp::Add, 13, 14),
+        TokenKind::Minus => (BinaryOp::Sub, 13, 14),
+        TokenKind::Star => (BinaryOp::Mul, 15, 16),
+        TokenKind::Slash => (BinaryOp::Div, 15, 16),
+        TokenKind::Percent => (BinaryOp::Mod, 15, 16),
         _ => return None,
     };
     Some((op, lbp, rbp))
@@ -2435,7 +2451,7 @@ fn void main() {
             parse("test", "fn void main() { &x = 1; }").unwrap_err(),
             ParseError::InvalidLvalue { .. }
         ));
-        assert!(parse("test", "fn void main() { int x = a & b; }").is_err());
+        assert!(parse("test", "fn void main() { int x = a & b; }").is_ok());
     }
 
     #[test]
@@ -2512,5 +2528,60 @@ fn void main() {
                 Binary { op: BinaryOp::Lt, .. }
             ) && matches!(&right.kind, Variable(name) if name == "c")
         ));
+    }
+
+    #[test]
+    fn parses_logical_bitwise_and_modulo_with_precedence() {
+        let source = r#"
+fn void main() {
+    int m = 7 % 2 + 1;
+    int b = ~a & 3 ^ 1 | 4;
+    bool ok = a < b && c == d || !flag;
+}
+"#;
+        let program = parse("test", source).unwrap();
+        let DeclKind::Function(f) = &program[0].kind else {
+            panic!("expected fn");
+        };
+        let Some(Block(stmts)) = f.body.as_ref().map(|b| &b.kind) else {
+            panic!("expected block");
+        };
+
+        // 7 % 2 + 1 -> (7 % 2) + 1
+        let VarDecl {
+            init: Some(m_init), ..
+        } = &stmts[0].kind
+        else {
+            panic!("expected m");
+        };
+        assert!(matches!(
+            &m_init.kind,
+            Binary {
+                op: BinaryOp::Add,
+                left,
+                ..
+            } if matches!(&left.kind, Binary { op: BinaryOp::Mod, .. })
+        ));
+
+        // a < b && c == d || !flag -> ((a < b) && (c == d)) || (!flag)
+        let VarDecl {
+            init: Some(ok_init),
+            ..
+        } = &stmts[2].kind
+        else {
+            panic!("expected ok");
+        };
+        assert!(matches!(
+            &ok_init.kind,
+            Binary {
+                op: BinaryOp::Or,
+                left,
+                right,
+            } if matches!(&left.kind, Binary { op: BinaryOp::And, .. })
+                && matches!(&right.kind, Unary { op: UnaryOp::Not, .. })
+        ));
+
+        assert!(parse("test", "fn void main() { int x = a && ; }").is_err());
+        assert!(parse("test", "fn void main() { int x = a % ; }").is_err());
     }
 }

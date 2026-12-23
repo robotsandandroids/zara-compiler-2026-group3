@@ -62,11 +62,16 @@ declarator = identifier [ "=" expression ] ;
 expression = assignment_expression ;
 
 #assignment has the lowest precedence
-assignment_expression = comparison_expression [ ( "=" | "+=" | "-=" | "*=" | "/=" ) assignment_expression ] ;
+assignment_expression = logical_or_expression [ ( "=" | "+=" | "-=" | "*=" | "/=" ) assignment_expression ] ;
+logical_or_expression = logical_and_expression { "||" logical_and_expression } ;
+logical_and_expression = bitwise_or_expression { "&&" bitwise_or_expression } ;
+bitwise_or_expression = bitwise_xor_expression { "|" bitwise_xor_expression } ;
+bitwise_xor_expression = bitwise_and_expression { "^" bitwise_and_expression } ;
+bitwise_and_expression = comparison_expression { "&" comparison_expression } ;
 comparison_expression = additive_expression [ ( "==" | "!=" | "<=" | ">=" | "<" | ">" ) additive_expression ] ;
 additive_expression = multiplicative_expression { ( "+" | "-" ) multiplicative_expression } ;
-multiplicative_expression = unary_expression { ( "*" | "/" ) unary_expression } ;
-unary_expression = ( "+" | "-" | "!" | "++" | "--" | "*" | "&" ) unary_expression | postfix_expression ;
+multiplicative_expression = unary_expression { ( "*" | "/" | "%" ) unary_expression } ;
+unary_expression = ( "+" | "-" | "!" | "~" | "++" | "--" | "*" | "&" ) unary_expression | postfix_expression ;
 postfix_expression = primary { "." identifier
                              | "(" [ argument_list ] ")"
                              | "[" expression "]"

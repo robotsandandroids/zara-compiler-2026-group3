@@ -233,7 +233,7 @@ fn void main() {
         let program = parse("test", source).unwrap();
         assert_eq!(program.len(), 1);
         assert!(parse("test", "fn void main() { int p = &1; }").is_err());
-        assert!(parse("test", "fn void main() { int p = a & b; }").is_err());
+        assert!(parse("test", "fn void main() { int p = a & b; }").is_ok());
     }
 
     #[test]
@@ -243,5 +243,19 @@ fn void main() {
         assert!(parse("test", "fn void main() { bool x = a < b == c; }").is_err());
         assert!(parse("test", "fn void main() { bool x = a == b < c; }").is_err());
         assert!(parse("test", "fn void main() { bool x = (a < b) < c; }").is_ok());
+    }
+
+    #[test]
+    fn parses_logical_bitwise_and_modulo() {
+        let source = r#"
+fn void main() {
+    int m = 7 % 2 + 1;
+    int b = ~a & 3 ^ 1 | 4;
+    bool ok = a < b && c == d || !flag;
+}
+"#;
+        let program = parse("test", source).unwrap();
+        assert_eq!(program.len(), 1);
+        assert!(parse("test", "fn void main() { int x = a && ; }").is_err());
     }
 }

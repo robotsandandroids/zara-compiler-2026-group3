@@ -87,6 +87,12 @@ impl<'a> Tokenizer<'a, Ast> for ZaraTokenizer<'a> {
             TokenKind::LessEqual => ("LE", Ast::Empty),
             TokenKind::GreaterEqual => ("GE", Ast::Empty),
             TokenKind::Amp => ("AMP", Ast::Empty),
+            TokenKind::AmpAmp => ("ANDAND", Ast::Empty),
+            TokenKind::Pipe => ("PIPE", Ast::Empty),
+            TokenKind::PipePipe => ("OROR", Ast::Empty),
+            TokenKind::Caret => ("CARET", Ast::Empty),
+            TokenKind::Tilde => ("TILDE", Ast::Empty),
+            TokenKind::Percent => ("PERCENT", Ast::Empty),
 
             // Recognised by the lexer, but not yet produced by this grammar.
             // Declaring the terminals makes them clean parse errors instead of
