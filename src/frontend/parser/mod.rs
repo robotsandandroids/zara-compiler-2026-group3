@@ -351,11 +351,7 @@ impl<'a> Parser<'a> {
 
     fn parse_params(&mut self) -> Result<Vec<Param>, ParseError> {
         let mut params = Vec::new();
-        if self.peek_kind() == Some(TokenKind::RParen) {
-            return Ok(params);
-        }
-
-        loop {
+        while self.peek_kind() != Some(TokenKind::RParen) {
             let ty = self.parse_type()?;
             let name = self.expect_ident()?;
             params.push(Param { ty, name });
@@ -825,11 +821,7 @@ impl<'a> Parser<'a> {
 
     fn parse_arguments(&mut self) -> Result<Vec<ExprNode>, ParseError> {
         let mut args = Vec::new();
-        if self.peek_kind() == Some(TokenKind::RParen) {
-            return Ok(args);
-        }
-
-        loop {
+        while self.peek_kind() != Some(TokenKind::RParen) {
             args.push(self.parse_expr()?);
             if self.peek_kind() != Some(TokenKind::Comma) {
                 break;
@@ -940,14 +932,12 @@ impl<'a> Parser<'a> {
             }
             TokenKind::LBrack => {
                 let mut elements = Vec::new();
-                if self.peek_kind() != Some(TokenKind::RBrack) {
-                    loop {
-                        elements.push(self.parse_expr()?);
-                        if self.peek_kind() != Some(TokenKind::Comma) {
-                            break;
-                        }
-                        self.next_token();
+                while self.peek_kind() != Some(TokenKind::RBrack) {
+                    elements.push(self.parse_expr()?);
+                    if self.peek_kind() != Some(TokenKind::Comma) {
+                        break;
                     }
+                    self.next_token();
                 }
                 self.expect(TokenKind::RBrack)?;
                 Ok(Node::new(ExprKind::ArrayLit(elements), token.pos))
@@ -2512,5 +2502,25 @@ fn void main() {
                 Binary { op: BinaryOp::Lt, .. }
             ) && matches!(&right.kind, Variable(name) if name == "c")
         ));
+    }
+
+    #[test]
+    fn allows_trailing_commas_in_params_args_and_array_literals() {
+        let source = r#"
+fn int add(int a, int b,) {
+    return a + b;
+}
+fn void main() {
+    int[2] xs = [1, 2,];
+    int sum = add(1, 2,);
+    Dog d = new Dog("Samo",);
+    writeln("done",);
+}
+"#;
+        let program = parse("test", source).unwrap();
+        assert_eq!(program.len(), 2);
+        assert!(parse("test", "fn void main() { writeln(,); }").is_err());
+        assert!(parse("test", "fn void f(,) {}").is_err());
+        assert!(parse("test", "fn void main() { int[] x = [,]; }").is_err());
     }
 }
