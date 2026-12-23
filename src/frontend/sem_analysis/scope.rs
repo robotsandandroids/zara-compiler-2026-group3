@@ -1,7 +1,8 @@
 use super::symbol::SymbolInfo;
 use super::symbol_table::SymbolTable;
+use crate::frontend::sem_analysis::symbol::SymbolId;
 
-//scope unique id
+//unique id -> given to the one single global scope
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct ScopeId(usize);
 
@@ -99,8 +100,9 @@ mod tests {
     use crate::frontend::sem_analysis::symbol::{Symbol, Value};
     use utils::Location;
 
-    fn create_symbol(value: i64) -> SymbolInfo {
+    fn create_symbol(id: u32, value: i64) -> SymbolInfo {
         SymbolInfo {
+            id: SymbolId(id),
             kind: Symbol::Variable,
             data_type: Type::Int,
             value: Some(Value::Int(value)),
@@ -133,16 +135,16 @@ mod tests {
     fn rejects_duplicate_declarations_in_same_scope() {
         let mut arena = ScopeArena::new();
 
-        assert!(arena.declare("age".to_string(), create_symbol(20)));
+        assert!(arena.declare("age".to_string(), create_symbol(1, 20)));
 
-        assert!(!arena.declare("age".to_string(), create_symbol(30)));
+        assert!(!arena.declare("age".to_string(), create_symbol(2, 30)));
     }
 
     #[test]
     fn child_scope_can_access_parent_symbols() {
         let mut arena = ScopeArena::new();
 
-        arena.declare("age".to_string(), create_symbol(20));
+        arena.declare("age".to_string(), create_symbol(1, 20));
 
         arena.enter_scope();
 
@@ -157,7 +159,7 @@ mod tests {
 
         arena.enter_scope();
 
-        arena.declare("score".to_string(), create_symbol(100));
+        arena.declare("score".to_string(), create_symbol(1, 100));
 
         arena.exit_scope();
 
@@ -168,11 +170,11 @@ mod tests {
     fn allows_shadowing_in_nested_scopes() {
         let mut arena = ScopeArena::new();
 
-        arena.declare("age".to_string(), create_symbol(20));
+        arena.declare("age".to_string(), create_symbol(1, 20));
 
         arena.enter_scope();
 
-        arena.declare("age".to_string(), create_symbol(30));
+        arena.declare("age".to_string(), create_symbol(2, 30));
 
         let inner = arena.lookup("age").unwrap();
 
@@ -189,7 +191,7 @@ mod tests {
     fn lookup_current_does_not_search_parent() {
         let mut arena = ScopeArena::new();
 
-        arena.declare("age".to_string(), create_symbol(20));
+        arena.declare("age".to_string(), create_symbol(1, 20));
 
         arena.enter_scope();
 

@@ -3,6 +3,7 @@ mod frontend;
 use crate::frontend::lexer::Lexer;
 use crate::frontend::lr_parser;
 use crate::frontend::parser;
+use crate::frontend::sem_analysis::analyzer::Analyzer;
 use clap::{CommandFactory, Parser, Subcommand, ValueEnum, error::ErrorKind};
 use miette::Report;
 use std::fs;
@@ -51,6 +52,17 @@ enum Command {
         #[arg(required = true)]
         files: Vec<PathBuf>,
     },
+
+    /// Perform semantic analysis on a file
+    Analyze {
+        /// Parser implementation to use
+        #[arg(short, long, value_enum, default_value = "rd")]
+        parser: ParserKind,
+
+        /// Files to analyze
+        #[arg(required = true)]
+        files: Vec<PathBuf>,
+    },
 }
 
 fn read_source(file_path: &Path) -> Result<(String, String), ExitCode> {
@@ -83,11 +95,11 @@ fn parse_with(parser: ParserKind, name: &str, source: &str) -> Result<String, St
             let mut text = String::new();
             for (i, step) in out.trace.iter().enumerate() {
                 text.push_str(&format!(
-                    "{:>3}. {:<50} | lookahead={:<12} | stack={}\n",
-                    i + 1,
-                    step.action,
-                    step.lookahead,
-                    step.stack
+                        "{:>3}. {:<50} | lookahead={:<12} | stack={}\n",
+                        i + 1,
+                        step.action,
+                        step.lookahead,
+                        step.stack
                 ));
             }
             if !out.conflicts.is_empty() {
@@ -124,6 +136,58 @@ fn main() -> ExitCode {
             _ => e.exit(),
         },
     };
+
+    if let Some(Command::Analyze { parser, files }) = args.command {
+        for file_path in files {
+            let (name, source) = match read_source(&file_path) {
+                Ok(source) => source,
+                Err(code) => return code,
+            };
+
+            // Stage 1: Parse the source into an AST.
+            let program = match parser {
+                ParserKind::RecursiveDescent => {
+                    parser::parse(&name, &source)
+                        .map_err(|err| format!("{:?}", Report::new(err)))
+                }
+
+                ParserKind::Lr => {
+                    lr_parser::parse(&name, &source)
+                        .map_err(|err| format!("{:?}", Report::new(err)))
+                }
+
+                ParserKind::BottomUp => {
+                    eprintln!(
+                        "Bottom-up parser is not yet supported for semantic analysis."
+                    );
+                    return ExitCode::from(1);
+                }
+            };
+
+            let program = match program {
+                Ok(program) => program,
+                Err(err) => {
+                    eprintln!("{err}");
+                    return ExitCode::from(1);
+                }
+            };            // Stage 2: Perform semantic analysis.
+            let mut analyzer = Analyzer::new();
+            let errors = analyzer.analyze(&program);
+            let has_errors = !errors.is_empty();
+
+            if has_errors {
+                analyzer.print_errors();
+                return ExitCode::from(1);
+            }
+
+            println!(
+                "Semantic analysis passed: {}",
+                file_path.display()
+            );
+        }
+
+        return ExitCode::SUCCESS;
+    }
 
     if let Some(Command::Parse { parser, files }) = args.command {
         for file_path in files {
