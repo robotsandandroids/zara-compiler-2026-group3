@@ -15,15 +15,17 @@ const PREFIX_BINDING_POWER: u8 = 9;
 
 #[derive(Error, Debug, Diagnostic)]
 pub enum ParseError {
-    #[error("unexpected token")]
+    #[error("expected {expected}, found {found}")]
     #[diagnostic(
         code(parser::unexpected_token),
         help("this token cannot appear in this position")
     )]
     UnexpectedToken {
+        expected: String,
+        found: String,
         #[source_code]
         src: NamedSource<String>,
-        #[label("unexpected token here")]
+        #[label("expected {expected}, found {found}")]
         span: SourceSpan,
     },
 
@@ -125,10 +127,31 @@ pub fn parse(source_name: &str, source: &str) -> Result<Program, ParseError> {
     }
 }
 
+/// Parse a complete Zara source file, recovering at declaration/statement boundaries
+/// to report multiple syntax errors when possible.
+pub fn parse_with_recovery(source_name: &str, source: &str) -> Result<Program, Vec<ParseError>> {
+    let mut parser = Parser::new(Lexer::new(source_name, source));
+    parser.recovering = true;
+    let result = parser.parse_program_inner();
+    if let Some(lex_err) = parser.lexer.take_error() {
+        parser.errors.push(lex_err.into());
+    }
+    match result {
+        Ok(program) if parser.errors.is_empty() => Ok(program),
+        Ok(_) => Err(parser.errors),
+        Err(err) => {
+            parser.errors.push(err);
+            Err(parser.errors)
+        }
+    }
+}
+
 struct Parser<'a> {
     lexer: Lexer<'a>,
     peeked: VecDeque<Token>,
     last_token_end: usize,
+    recovering: bool,
+    errors: Vec<ParseError>,
 }
 
 impl<'a> Parser<'a> {
@@ -137,6 +160,8 @@ impl<'a> Parser<'a> {
             lexer,
             peeked: VecDeque::new(),
             last_token_end: 0,
+            recovering: false,
+            errors: Vec::new(),
         }
     }
 
@@ -203,10 +228,55 @@ impl<'a> Parser<'a> {
         }
     }
 
-    fn unexpected_token(&self, token: &Token) -> ParseError {
+    fn unexpected_token(&self, token: &Token, expected: impl Into<String>) -> ParseError {
         ParseError::UnexpectedToken {
+            expected: expected.into(),
+            found: format_token_kind(&token.kind),
             src: self.lexer.named_source(),
             span: self.token_span(token),
+        }
+    }
+
+    fn synchronize_decl(&mut self) {
+        while let Some(kind) = self.peek_kind() {
+            match kind {
+                TokenKind::Eof
+                | TokenKind::Fn
+                | TokenKind::Archetype
+                | TokenKind::Class
+                | TokenKind::Impl
+                | TokenKind::Alias => break,
+                TokenKind::SemiColon | TokenKind::RBrace => {
+                    self.next_token();
+                    break;
+                }
+                _ => {
+                    self.next_token();
+                }
+            }
+        }
+    }
+
+    fn synchronize_stmt(&mut self) {
+        while let Some(kind) = self.peek_kind() {
+            match kind {
+                TokenKind::Eof | TokenKind::RBrace => break,
+                TokenKind::SemiColon => {
+                    self.next_token();
+                    break;
+                }
+                TokenKind::If
+                | TokenKind::While
+                | TokenKind::Do
+                | TokenKind::For
+                | TokenKind::Return
+                | TokenKind::Break
+                | TokenKind::Continue
+                | TokenKind::Alias => break,
+                _ => {
+                    self.next_token();
+                }
+            }
         }
     }
 
@@ -217,7 +287,14 @@ impl<'a> Parser<'a> {
                 self.next_token();
                 break;
             }
-            declarations.push(self.parse_declaration()?);
+            match self.parse_declaration() {
+                Ok(decl) => declarations.push(decl),
+                Err(err) if self.recovering => {
+                    self.errors.push(err);
+                    self.synchronize_decl();
+                }
+                Err(err) => return Err(err),
+            }
         }
         Ok(declarations)
     }
@@ -237,7 +314,7 @@ impl<'a> Parser<'a> {
             }
             _ => {
                 let token = self.next_token().ok_or_else(|| self.unexpected_eof())?;
-                Err(self.unexpected_token(&token))
+                Err(self.unexpected_token(&token, "a top-level declaration"))
             }
         }
     }
@@ -374,7 +451,7 @@ impl<'a> Parser<'a> {
             TokenKind::StringT => Type::String,
             TokenKind::BoolT => Type::Bool,
             TokenKind::Ident(name) => Type::Named(name),
-            _ => return Err(self.unexpected_token(&token)),
+            _ => return Err(self.unexpected_token(&token, "a type")),
         };
 
         loop {
@@ -399,7 +476,7 @@ impl<'a> Parser<'a> {
                                     },
                                 )?
                             }
-                            _ => return Err(self.unexpected_token(&size_token)),
+                            _ => return Err(self.unexpected_token(&size_token, "an array size")),
                         };
                         Some(size)
                     };
@@ -658,7 +735,14 @@ impl<'a> Parser<'a> {
                 TokenKind::SemiColon => {
                     self.next_token();
                 }
-                _ => stmts.push(self.parse_statement()?),
+                _ => match self.parse_statement() {
+                    Ok(stmt) => stmts.push(stmt),
+                    Err(err) if self.recovering => {
+                        self.errors.push(err);
+                        self.synchronize_stmt();
+                    }
+                    Err(err) => return Err(err),
+                },
             }
         }
         Ok(())
@@ -946,17 +1030,14 @@ impl<'a> Parser<'a> {
                 self.expect(TokenKind::RBrack)?;
                 Ok(Node::new(ExprKind::ArrayLit(elements), token.pos))
             }
-            _ => Err(ParseError::UnexpectedToken {
-                src: self.lexer.named_source(),
-                span,
-            }),
+            _ => Err(self.unexpected_token(&token, "an expression")),
         }
     }
 
     fn expect_token(&mut self, kind: TokenKind) -> Result<Token, ParseError> {
         let token = self.next_token().ok_or_else(|| self.unexpected_eof())?;
         if token.kind != kind {
-            return Err(self.unexpected_token(&token));
+            return Err(self.unexpected_token(&token, format_token_kind(&kind)));
         }
         Ok(token)
     }
@@ -969,8 +1050,29 @@ impl<'a> Parser<'a> {
         let token = self.next_token().ok_or_else(|| self.unexpected_eof())?;
         match token.kind {
             TokenKind::Ident(name) => Ok(name),
-            _ => Err(self.unexpected_token(&token)),
+            _ => Err(self.unexpected_token(&token, "an identifier")),
         }
+    }
+}
+
+fn format_token_kind(kind: &TokenKind) -> String {
+    match kind {
+        TokenKind::SemiColon => "`;`".into(),
+        TokenKind::Comma => "`,`".into(),
+        TokenKind::Dot => "`.`".into(),
+        TokenKind::LParen => "`(`".into(),
+        TokenKind::RParen => "`)`".into(),
+        TokenKind::LBrace => "`{`".into(),
+        TokenKind::RBrace => "`}`".into(),
+        TokenKind::LBrack => "`[`".into(),
+        TokenKind::RBrack => "`]`".into(),
+        TokenKind::Equal => "`=`".into(),
+        TokenKind::Ident(s) => format!("identifier `{s}`"),
+        TokenKind::Int(s) => format!("integer `{s}`"),
+        TokenKind::Float(s) => format!("float `{s}`"),
+        TokenKind::String(s) => format!("string \"{s}\""),
+        TokenKind::Eof => "end of file".into(),
+        other => format!("`{other:?}`"),
     }
 }
 
@@ -2506,6 +2608,31 @@ fn void main() {
                 Binary { op: BinaryOp::Lt, .. }
             ) && matches!(&right.kind, Variable(name) if name == "c")
         ));
+    }
+
+    #[test]
+    fn reports_expected_and_found_tokens_and_recovers_multiple_errors() {
+        let err = parse("test", "fn void main() { int x = 1 }").unwrap_err();
+        assert_eq!(err.to_string(), "expected `;`, found `}`");
+
+        let errs = parse_with_recovery(
+            "test",
+            r#"
+            fn void first() {
+                int x = 1
+                int y = ;
+            }
+            fn void second() {
+                return 1
+            }
+            "#,
+        )
+        .unwrap_err();
+        assert!(
+            errs.len() >= 2,
+            "expected multiple recovered errors, got {:?}",
+            errs
+        );
     }
 
     #[test]
