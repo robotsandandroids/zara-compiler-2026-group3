@@ -174,4 +174,44 @@ fn void main() {
         assert_eq!(without_locations(&rd), without_locations(&lr));
         assert_eq!(rd, bu);
     }
+
+    #[test]
+    fn lr_parser_matches_ll_on_classes_archetypes_impls_arrays_and_locations() {
+        let source = r#"
+archetype Animal {
+    fn void breathe();
+    fn void move();
+}
+
+class Dog {
+    string name;
+}
+
+class Puppy extends Dog {}
+
+impl Animal for Dog {
+    fn void move() {
+        writeln("moving");
+    }
+    fn void breathe() {
+        writeln(self.name);
+    }
+}
+
+fn void main() {
+    int[3] nums = [1, 2, 3];
+    int[] empty = [];
+    int first = nums[0];
+    nums[1] = 42;
+    Dog d = new Dog("Samo");
+    d.name = "Rex";
+    Dog cast_d = dynamic_cast(d);
+    ;
+}
+"#;
+        let rd = parser::parse("test", source).unwrap();
+        let lr = lr_parser::parse("test", source).unwrap();
+        assert_eq!(without_locations(&rd), without_locations(&lr));
+        assert!(lr[0].pos.row >= 2);
+    }
 }

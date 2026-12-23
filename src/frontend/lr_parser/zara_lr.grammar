@@ -5,14 +5,15 @@ grammarname zara_lr
 valuetype Ast
 
 nonterminals Program DeclList Decl StmtList Stmt Block Function ParamsOpt Params Param
-nonterminals Type TypeAlias
+nonterminals ClassDecl ExtendsOpt FieldList FieldDecl ArchetypeDecl MethodList ImplDecl ForOpt
+nonterminals Type PrimType BaseType TypeAlias
 nonterminals VarDecl VarDeclCore DeclaratorList Declarator Assign AssignCore ExprStmt ReturnStmt
 nonterminals IfStmt WhileStmt DoWhileStmt ForStmt ForInit ForUpdate InitOpt
 nonterminals Expr CmpExpr AddExpr MulExpr Unary Primary ArgsOpt Args
 
 terminals IF ELSE WHILE DO FOR RETURN BREAK CONTINUE FN ALIAS
 terminals INT_T FLOAT_T STRING_T BOOL_T VOID_T
-terminals CLASS ARCHETYPE IMPL EXTENDS NEW
+terminals CLASS ARCHETYPE IMPL EXTENDS NEW SELF DYNAMIC_CAST
 terminals IDENT INT_LIT FLOAT_LIT STRING_LIT TRUE FALSE
 terminals LPAREN RPAREN LBRACE RBRACE LBRACK RBRACK
 terminals SEMI COMMA DOT ASSIGN PLUSEQ MINUSEQ STAREQ SLASHEQ
@@ -31,9 +32,29 @@ DeclList --> DeclList:d Decl:x { let mut v = d.value.into_list(); v.push(x.value
 DeclList --> { Ast::List(Vec::new()) }
 
 Decl --> Function:f { f.value }
+Decl --> ArchetypeDecl:a { a.value }
+Decl --> ClassDecl:c { c.value }
+Decl --> ImplDecl:i { i.value }
 Decl --> TypeAlias:a { a.value }
 
-Function --> FN Type:t IDENT:n LPAREN ParamsOpt:p RPAREN Block:b { Ast::Function { ret: t.value.into_type(), name: n.value.into_ident(), params: p.value.into_list(), body: Box::new(b.value) } }
+Function --> FN:k Type:t IDENT:n LPAREN ParamsOpt:p RPAREN Block:b { Ast::at(k.line, k.column, Ast::Function { ret: t.value.into_type(), name: n.value.into_ident(), params: p.value.into_list(), body: Some(Box::new(b.value)) }) }
+Function --> FN:k Type:t IDENT:n LPAREN ParamsOpt:p RPAREN SEMI { Ast::at(k.line, k.column, Ast::Function { ret: t.value.into_type(), name: n.value.into_ident(), params: p.value.into_list(), body: None }) }
+
+ArchetypeDecl --> ARCHETYPE:k IDENT:n LBRACE MethodList:m RBRACE { Ast::at(k.line, k.column, Ast::Archetype { name: n.value.into_ident(), methods: m.value.into_list() }) }
+MethodList --> MethodList:m Function:f { let mut v = m.value.into_list(); v.push(f.value); Ast::List(v) }
+MethodList --> { Ast::List(Vec::new()) }
+
+ClassDecl --> CLASS:k IDENT:n ExtendsOpt:e LBRACE FieldList:f RBRACE { Ast::at(k.line, k.column, Ast::Class { name: n.value.into_ident(), extends: e.value.into_opt_ident(), fields: f.value.into_list() }) }
+ExtendsOpt --> EXTENDS IDENT:p { Ast::Ident(p.value.into_ident()) }
+ExtendsOpt --> { Ast::Empty }
+
+FieldList --> FieldList:l FieldDecl:f { let mut v = l.value.into_list(); v.push(f.value); Ast::List(v) }
+FieldList --> { Ast::List(Vec::new()) }
+FieldDecl --> Type:t IDENT:n SEMI { Ast::at(t.line, t.column, Ast::FieldDecl { ty: t.value.into_type(), name: n.value.into_ident() }) }
+
+ImplDecl --> IMPL:k IDENT:t ForOpt:f LBRACE MethodList:m RBRACE { let (target, archetype) = match f.value.into_opt_ident() { Some(cls) => (cls, Some(t.value.into_ident())), None => (t.value.into_ident(), None) }; Ast::at(k.line, k.column, Ast::Impl { target, archetype, methods: m.value.into_list() }) }
+ForOpt --> FOR IDENT:c { Ast::Ident(c.value.into_ident()) }
+ForOpt --> { Ast::Empty }
 
 ParamsOpt --> Params:p { p.value }
 ParamsOpt --> Params:p COMMA { p.value }
@@ -47,32 +68,49 @@ Param --> Type:t IDENT:n { Ast::Param { ty: t.value.into_type(), name: n.value.i
 StmtList --> StmtList:s Stmt:x { let mut v = s.value.into_list(); v.push(x.value); Ast::List(v) }
 StmtList --> { Ast::List(Vec::new()) }
 
+Stmt --> SEMI:s { Ast::at(s.line, s.column, Ast::EmptyStmt) }
 Stmt --> Block:b { b.value }
 Stmt --> VarDecl:v { v.value }
+Stmt --> TypeAlias:a { match a.value { Ast::At(pos, inner) => match *inner { Ast::TypeAlias { name, ty } => Ast::At(pos, Box::new(Ast::TypeAliasStmt { name, ty })), other => Ast::At(pos, Box::new(other)) }, other => other } }
 Stmt --> Assign:a { a.value }
 Stmt --> ExprStmt:e { e.value }
 Stmt --> ReturnStmt:r { r.value }
-Stmt --> BREAK SEMI { Ast::Break }
-Stmt --> CONTINUE SEMI { Ast::Continue }
+Stmt --> BREAK:b SEMI { Ast::at(b.line, b.column, Ast::Break) }
+Stmt --> CONTINUE:c SEMI { Ast::at(c.line, c.column, Ast::Continue) }
 Stmt --> IfStmt:i { i.value }
 Stmt --> WhileStmt:w { w.value }
 Stmt --> DoWhileStmt:d { d.value }
 Stmt --> ForStmt:f { f.value }
 
-Block --> LBRACE StmtList:s RBRACE { Ast::Block(s.value.into_list()) }
+Block --> LBRACE:b StmtList:s RBRACE { Ast::at(b.line, b.column, Ast::Block(s.value.into_list())) }
 
-Type --> INT_T:t { t.value }
-Type --> FLOAT_T:t { t.value }
-Type --> STRING_T:t { t.value }
-Type --> BOOL_T:t { t.value }
-Type --> VOID_T:t { t.value }
-Type --> IDENT:n { Ast::Type(n.value.into_ident()) }
+Type --> BaseType:b { b.value }
+Type --> Type:t STAR { Ast::Type(format!("{}*", t.value.into_type())) }
+Type --> Type:t LBRACK RBRACK { Ast::Type(format!("{}[]", t.value.into_type())) }
+Type --> Type:t LBRACK INT_LIT:n RBRACK { let sz = match n.value { Ast::Int(v) => v, _ => 0 }; Ast::Type(format!("{}[{}]", t.value.into_type(), sz)) }
 
-TypeAlias --> ALIAS IDENT:n ASSIGN Type:t SEMI { Ast::TypeAlias { name: n.value.into_ident(), ty: t.value.into_type() } }
+PrimType --> INT_T:t { t.value }
+PrimType --> FLOAT_T:t { t.value }
+PrimType --> STRING_T:t { t.value }
+PrimType --> BOOL_T:t { t.value }
+PrimType --> VOID_T:t { t.value }
+PrimType --> PrimType:t STAR { Ast::Type(format!("{}*", t.value.into_type())) }
+PrimType --> PrimType:t LBRACK RBRACK { Ast::Type(format!("{}[]", t.value.into_type())) }
+PrimType --> PrimType:t LBRACK INT_LIT:n RBRACK { let sz = match n.value { Ast::Int(v) => v, _ => 0 }; Ast::Type(format!("{}[{}]", t.value.into_type(), sz)) }
+
+BaseType --> INT_T:t { t.value }
+BaseType --> FLOAT_T:t { t.value }
+BaseType --> STRING_T:t { t.value }
+BaseType --> BOOL_T:t { t.value }
+BaseType --> VOID_T:t { t.value }
+BaseType --> IDENT:n { Ast::Type(n.value.into_ident()) }
+
+TypeAlias --> ALIAS:k IDENT:n ASSIGN Type:t SEMI { Ast::at(k.line, k.column, Ast::TypeAlias { name: n.value.into_ident(), ty: t.value.into_type() }) }
 
 VarDecl --> VarDeclCore:v SEMI { v.value }
 
-VarDeclCore --> Type:t DeclaratorList:d { let mut decls = d.value.into_list(); if decls.len() == 1 { if let Ast::Declarator { name, init } = decls.pop().unwrap() { Ast::VarDecl { ty: t.value.into_type(), name, init } } else { unreachable!() } } else { Ast::VarDecls { ty: t.value.into_type(), decls } } }
+VarDeclCore --> PrimType:t DeclaratorList:d { let mut decls = d.value.into_list(); let inner = if decls.len() == 1 { if let Ast::Declarator { name, init } = decls.pop().unwrap() { Ast::VarDecl { ty: t.value.into_type(), name, init } } else { unreachable!() } } else { Ast::VarDecls { ty: t.value.into_type(), decls } }; Ast::at(t.line, t.column, inner) }
+VarDeclCore --> IDENT:t DeclaratorList:d { let mut decls = d.value.into_list(); let inner = if decls.len() == 1 { if let Ast::Declarator { name, init } = decls.pop().unwrap() { Ast::VarDecl { ty: t.value.into_ident(), name, init } } else { unreachable!() } } else { Ast::VarDecls { ty: t.value.into_ident(), decls } }; Ast::at(t.line, t.column, inner) }
 
 DeclaratorList --> DeclaratorList:l COMMA Declarator:d { let mut v = l.value.into_list(); v.push(d.value); Ast::List(v) }
 DeclaratorList --> Declarator:d { Ast::List(vec![d.value]) }
@@ -84,76 +122,81 @@ InitOpt --> { Ast::OptExpr(None) }
 
 Assign --> AssignCore:a SEMI { a.value }
 
-AssignCore --> IDENT:n ASSIGN Expr:e { Ast::Assign { name: n.value.into_ident(), value: Box::new(e.value) } }
-AssignCore --> STAR Unary:t ASSIGN Expr:e { Ast::AssignExpr { target: Box::new(Ast::Deref(Box::new(t.value))), value: Box::new(e.value) } }
-AssignCore --> IDENT:n PLUSEQ Expr:e { Ast::CompoundAssign { op: "+=".into(), target: Box::new(Ast::Var(n.value.into_ident())), value: Box::new(e.value) } }
-AssignCore --> IDENT:n MINUSEQ Expr:e { Ast::CompoundAssign { op: "-=".into(), target: Box::new(Ast::Var(n.value.into_ident())), value: Box::new(e.value) } }
-AssignCore --> IDENT:n STAREQ Expr:e { Ast::CompoundAssign { op: "*=".into(), target: Box::new(Ast::Var(n.value.into_ident())), value: Box::new(e.value) } }
-AssignCore --> IDENT:n SLASHEQ Expr:e { Ast::CompoundAssign { op: "/=".into(), target: Box::new(Ast::Var(n.value.into_ident())), value: Box::new(e.value) } }
+AssignCore --> Primary:t ASSIGN Expr:e { Ast::at(t.line, t.column, Ast::AssignExpr { target: Box::new(t.value), value: Box::new(e.value) }) }
+AssignCore --> STAR:s Unary:t ASSIGN Expr:e { Ast::at(s.line, s.column, Ast::AssignExpr { target: Box::new(Ast::at(s.line, s.column, Ast::Deref(Box::new(t.value)))), value: Box::new(e.value) }) }
+AssignCore --> Primary:t PLUSEQ Expr:e { Ast::at(t.line, t.column, Ast::CompoundAssign { op: "+=".into(), target: Box::new(t.value), value: Box::new(e.value) }) }
+AssignCore --> Primary:t MINUSEQ Expr:e { Ast::at(t.line, t.column, Ast::CompoundAssign { op: "-=".into(), target: Box::new(t.value), value: Box::new(e.value) }) }
+AssignCore --> Primary:t STAREQ Expr:e { Ast::at(t.line, t.column, Ast::CompoundAssign { op: "*=".into(), target: Box::new(t.value), value: Box::new(e.value) }) }
+AssignCore --> Primary:t SLASHEQ Expr:e { Ast::at(t.line, t.column, Ast::CompoundAssign { op: "/=".into(), target: Box::new(t.value), value: Box::new(e.value) }) }
 
-ExprStmt --> Expr:e SEMI { Ast::ExprStmt(Box::new(e.value)) }
+ExprStmt --> Expr:e SEMI { Ast::at(e.line, e.column, Ast::ExprStmt(Box::new(e.value))) }
 
-ReturnStmt --> RETURN Expr:e SEMI { Ast::Return(Some(Box::new(e.value))) }
-ReturnStmt --> RETURN SEMI { Ast::Return(None) }
+ReturnStmt --> RETURN:r Expr:e SEMI { Ast::at(r.line, r.column, Ast::Return(Some(Box::new(e.value)))) }
+ReturnStmt --> RETURN:r SEMI { Ast::at(r.line, r.column, Ast::Return(None)) }
 
-IfStmt --> IF LPAREN Expr:c RPAREN Stmt:t { Ast::If { cond: Box::new(c.value), then_branch: Box::new(t.value), else_branch: None } }
-IfStmt --> IF LPAREN Expr:c RPAREN Stmt:t ELSE Stmt:e { Ast::If { cond: Box::new(c.value), then_branch: Box::new(t.value), else_branch: Some(Box::new(e.value)) } }
+IfStmt --> IF:k LPAREN Expr:c RPAREN Stmt:t { Ast::at(k.line, k.column, Ast::If { cond: Box::new(c.value), then_branch: Box::new(t.value), else_branch: None }) }
+IfStmt --> IF:k LPAREN Expr:c RPAREN Stmt:t ELSE Stmt:e { Ast::at(k.line, k.column, Ast::If { cond: Box::new(c.value), then_branch: Box::new(t.value), else_branch: Some(Box::new(e.value)) }) }
 
-WhileStmt --> WHILE LPAREN Expr:c RPAREN Stmt:b { Ast::While { cond: Box::new(c.value), body: Box::new(b.value) } }
+WhileStmt --> WHILE:k LPAREN Expr:c RPAREN Stmt:b { Ast::at(k.line, k.column, Ast::While { cond: Box::new(c.value), body: Box::new(b.value) }) }
 
-DoWhileStmt --> DO Stmt:b WHILE LPAREN Expr:c RPAREN SEMI { Ast::DoWhile { body: Box::new(b.value), cond: Box::new(c.value) } }
+DoWhileStmt --> DO:k Stmt:b WHILE LPAREN Expr:c RPAREN SEMI { Ast::at(k.line, k.column, Ast::DoWhile { body: Box::new(b.value), cond: Box::new(c.value) }) }
 
-ForStmt --> FOR LPAREN ForInit:i SEMI Expr:c SEMI ForUpdate:u RPAREN Stmt:b { Ast::For { init: Box::new(i.value), cond: Box::new(c.value), update: Box::new(u.value), body: Box::new(b.value) } }
+ForStmt --> FOR:k LPAREN ForInit:i SEMI Expr:c SEMI ForUpdate:u RPAREN Stmt:b { Ast::at(k.line, k.column, Ast::For { init: Box::new(i.value), cond: Box::new(c.value), update: Box::new(u.value), body: Box::new(b.value) }) }
 
 ForInit --> VarDeclCore:v { v.value }
 ForInit --> AssignCore:a { a.value }
 ForInit --> { Ast::Empty }
 
 ForUpdate --> AssignCore:a { a.value }
-ForUpdate --> PLUSPLUS IDENT:n { Ast::PrefixUpdate { op: "++".into(), expr: Box::new(Ast::Var(n.value.into_ident())) } }
-ForUpdate --> MINUSMINUS IDENT:n { Ast::PrefixUpdate { op: "--".into(), expr: Box::new(Ast::Var(n.value.into_ident())) } }
-ForUpdate --> IDENT:n PLUSPLUS { Ast::PostfixUpdate { op: "++".into(), expr: Box::new(Ast::Var(n.value.into_ident())) } }
-ForUpdate --> IDENT:n MINUSMINUS { Ast::PostfixUpdate { op: "--".into(), expr: Box::new(Ast::Var(n.value.into_ident())) } }
+ForUpdate --> PLUSPLUS:k IDENT:n { Ast::at(k.line, k.column, Ast::PrefixUpdate { op: "++".into(), expr: Box::new(Ast::at(n.line, n.column, Ast::Var(n.value.into_ident()))) }) }
+ForUpdate --> MINUSMINUS:k IDENT:n { Ast::at(k.line, k.column, Ast::PrefixUpdate { op: "--".into(), expr: Box::new(Ast::at(n.line, n.column, Ast::Var(n.value.into_ident()))) }) }
+ForUpdate --> IDENT:n PLUSPLUS { Ast::at(n.line, n.column, Ast::PostfixUpdate { op: "++".into(), expr: Box::new(Ast::at(n.line, n.column, Ast::Var(n.value.into_ident()))) }) }
+ForUpdate --> IDENT:n MINUSMINUS { Ast::at(n.line, n.column, Ast::PostfixUpdate { op: "--".into(), expr: Box::new(Ast::at(n.line, n.column, Ast::Var(n.value.into_ident()))) }) }
 ForUpdate --> { Ast::Empty }
 
 Expr --> CmpExpr:e { e.value }
 
-CmpExpr --> AddExpr:l GT AddExpr:r { Ast::Binary { op: ">".into(), left: Box::new(l.value), right: Box::new(r.value) } }
-CmpExpr --> AddExpr:l GE AddExpr:r { Ast::Binary { op: ">=".into(), left: Box::new(l.value), right: Box::new(r.value) } }
-CmpExpr --> AddExpr:l LT AddExpr:r { Ast::Binary { op: "<".into(), left: Box::new(l.value), right: Box::new(r.value) } }
-CmpExpr --> AddExpr:l LE AddExpr:r { Ast::Binary { op: "<=".into(), left: Box::new(l.value), right: Box::new(r.value) } }
-CmpExpr --> AddExpr:l EQEQ AddExpr:r { Ast::Binary { op: "==".into(), left: Box::new(l.value), right: Box::new(r.value) } }
-CmpExpr --> AddExpr:l NEQ AddExpr:r { Ast::Binary { op: "!=".into(), left: Box::new(l.value), right: Box::new(r.value) } }
+CmpExpr --> AddExpr:l GT AddExpr:r { Ast::at(l.line, l.column, Ast::Binary { op: ">".into(), left: Box::new(l.value), right: Box::new(r.value) }) }
+CmpExpr --> AddExpr:l GE AddExpr:r { Ast::at(l.line, l.column, Ast::Binary { op: ">=".into(), left: Box::new(l.value), right: Box::new(r.value) }) }
+CmpExpr --> AddExpr:l LT AddExpr:r { Ast::at(l.line, l.column, Ast::Binary { op: "<".into(), left: Box::new(l.value), right: Box::new(r.value) }) }
+CmpExpr --> AddExpr:l LE AddExpr:r { Ast::at(l.line, l.column, Ast::Binary { op: "<=".into(), left: Box::new(l.value), right: Box::new(r.value) }) }
+CmpExpr --> AddExpr:l EQEQ AddExpr:r { Ast::at(l.line, l.column, Ast::Binary { op: "==".into(), left: Box::new(l.value), right: Box::new(r.value) }) }
+CmpExpr --> AddExpr:l NEQ AddExpr:r { Ast::at(l.line, l.column, Ast::Binary { op: "!=".into(), left: Box::new(l.value), right: Box::new(r.value) }) }
 CmpExpr --> AddExpr:e { e.value }
 
-AddExpr --> AddExpr:l PLUS MulExpr:r { Ast::Binary { op: "+".into(), left: Box::new(l.value), right: Box::new(r.value) } }
-AddExpr --> AddExpr:l MINUS MulExpr:r { Ast::Binary { op: "-".into(), left: Box::new(l.value), right: Box::new(r.value) } }
+AddExpr --> AddExpr:l PLUS MulExpr:r { Ast::at(l.line, l.column, Ast::Binary { op: "+".into(), left: Box::new(l.value), right: Box::new(r.value) }) }
+AddExpr --> AddExpr:l MINUS MulExpr:r { Ast::at(l.line, l.column, Ast::Binary { op: "-".into(), left: Box::new(l.value), right: Box::new(r.value) }) }
 AddExpr --> MulExpr:e { e.value }
 
-MulExpr --> MulExpr:l STAR Unary:r { Ast::Binary { op: "*".into(), left: Box::new(l.value), right: Box::new(r.value) } }
-MulExpr --> MulExpr:l SLASH Unary:r { Ast::Binary { op: "/".into(), left: Box::new(l.value), right: Box::new(r.value) } }
+MulExpr --> MulExpr:l STAR Unary:r { Ast::at(l.line, l.column, Ast::Binary { op: "*".into(), left: Box::new(l.value), right: Box::new(r.value) }) }
+MulExpr --> MulExpr:l SLASH Unary:r { Ast::at(l.line, l.column, Ast::Binary { op: "/".into(), left: Box::new(l.value), right: Box::new(r.value) }) }
 MulExpr --> Unary:e { e.value }
 
-Unary --> PLUS Unary:e { Ast::Unary { op: "+".into(), expr: Box::new(e.value) } }
-Unary --> MINUS Unary:e { Ast::Unary { op: "-".into(), expr: Box::new(e.value) } }
-Unary --> NOT Unary:e { Ast::Unary { op: "!".into(), expr: Box::new(e.value) } }
-Unary --> PLUSPLUS Unary:e { Ast::PrefixUpdate { op: "++".into(), expr: Box::new(e.value) } }
-Unary --> MINUSMINUS Unary:e { Ast::PrefixUpdate { op: "--".into(), expr: Box::new(e.value) } }
-Unary --> STAR Unary:e { Ast::Deref(Box::new(e.value)) }
-Unary --> AMP Unary:e { Ast::AddressOf(Box::new(e.value)) }
+Unary --> PLUS:k Unary:e { Ast::at(k.line, k.column, Ast::Unary { op: "+".into(), expr: Box::new(e.value) }) }
+Unary --> MINUS:k Unary:e { Ast::at(k.line, k.column, Ast::Unary { op: "-".into(), expr: Box::new(e.value) }) }
+Unary --> NOT:k Unary:e { Ast::at(k.line, k.column, Ast::Unary { op: "!".into(), expr: Box::new(e.value) }) }
+Unary --> PLUSPLUS:k Unary:e { Ast::at(k.line, k.column, Ast::PrefixUpdate { op: "++".into(), expr: Box::new(e.value) }) }
+Unary --> MINUSMINUS:k Unary:e { Ast::at(k.line, k.column, Ast::PrefixUpdate { op: "--".into(), expr: Box::new(e.value) }) }
+Unary --> STAR:k Unary:e { Ast::at(k.line, k.column, Ast::Deref(Box::new(e.value))) }
+Unary --> AMP:k Unary:e { Ast::at(k.line, k.column, Ast::AddressOf(Box::new(e.value))) }
 Unary --> Primary:e { e.value }
 
-Primary --> INT_LIT:i { i.value }
-Primary --> FLOAT_LIT:f { f.value }
-Primary --> STRING_LIT:s { s.value }
-Primary --> TRUE { Ast::Bool(true) }
-Primary --> FALSE { Ast::Bool(false) }
-Primary --> IDENT:n { Ast::Var(n.value.into_ident()) }
+Primary --> INT_LIT:i { Ast::at(i.line, i.column, i.value) }
+Primary --> FLOAT_LIT:f { Ast::at(f.line, f.column, f.value) }
+Primary --> STRING_LIT:s { Ast::at(s.line, s.column, s.value) }
+Primary --> TRUE:t { Ast::at(t.line, t.column, Ast::Bool(true)) }
+Primary --> FALSE:f { Ast::at(f.line, f.column, Ast::Bool(false)) }
+Primary --> SELF:s { Ast::at(s.line, s.column, Ast::SelfRef) }
+Primary --> IDENT:n { Ast::at(n.line, n.column, Ast::Var(n.value.into_ident())) }
 Primary --> LPAREN Expr:e RPAREN { e.value }
-Primary --> IDENT:n LPAREN ArgsOpt:a RPAREN { Ast::Call { callee: Box::new(Ast::Var(n.value.into_ident())), args: a.value.into_list() } }
-Primary --> Primary:o DOT IDENT:f { Ast::Field { object: Box::new(o.value), name: f.value.into_ident() } }
-Primary --> Primary:p PLUSPLUS { Ast::PostfixUpdate { op: "++".into(), expr: Box::new(p.value) } }
-Primary --> Primary:p MINUSMINUS { Ast::PostfixUpdate { op: "--".into(), expr: Box::new(p.value) } }
+Primary --> LBRACK:b ArgsOpt:a RBRACK { Ast::at(b.line, b.column, Ast::ArrayLit(a.value.into_list())) }
+Primary --> NEW:k IDENT:n LPAREN ArgsOpt:a RPAREN { Ast::at(k.line, k.column, Ast::New { class: n.value.into_ident(), args: a.value.into_list() }) }
+Primary --> DYNAMIC_CAST:k LPAREN Expr:e RPAREN { Ast::at(k.line, k.column, Ast::DynamicCast(Box::new(e.value))) }
+Primary --> Primary:c LPAREN ArgsOpt:a RPAREN { Ast::at(c.line, c.column, Ast::Call { callee: Box::new(c.value), args: a.value.into_list() }) }
+Primary --> Primary:a LBRACK Expr:i RBRACK { Ast::at(a.line, a.column, Ast::Index { array: Box::new(a.value), index: Box::new(i.value) }) }
+Primary --> Primary:o DOT IDENT:f { Ast::at(o.line, o.column, Ast::Field { object: Box::new(o.value), name: f.value.into_ident() }) }
+Primary --> Primary:p PLUSPLUS { Ast::at(p.line, p.column, Ast::PostfixUpdate { op: "++".into(), expr: Box::new(p.value) }) }
+Primary --> Primary:p MINUSMINUS { Ast::at(p.line, p.column, Ast::PostfixUpdate { op: "--".into(), expr: Box::new(p.value) }) }
 
 ArgsOpt --> Args:a { a.value }
 ArgsOpt --> Args:a COMMA { a.value }

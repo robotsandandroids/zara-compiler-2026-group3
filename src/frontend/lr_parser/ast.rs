@@ -1,15 +1,42 @@
 //! LR-specific abstract syntax tree.
 
+use utils::Location;
+
 #[derive(Debug, Clone, PartialEq, Default)]
 pub enum Ast {
     #[default]
     Empty,
+    EmptyStmt,
+
+    At(Location, Box<Ast>),
 
     Program(Vec<Ast>),
     List(Vec<Ast>),
     Block(Vec<Ast>),
 
+    Class {
+        name: String,
+        extends: Option<String>,
+        fields: Vec<Ast>,
+    },
+    FieldDecl {
+        ty: String,
+        name: String,
+    },
+    Archetype {
+        name: String,
+        methods: Vec<Ast>,
+    },
+    Impl {
+        target: String,
+        archetype: Option<String>,
+        methods: Vec<Ast>,
+    },
     TypeAlias {
+        name: String,
+        ty: String,
+    },
+    TypeAliasStmt {
         name: String,
         ty: String,
     },
@@ -74,7 +101,7 @@ pub enum Ast {
         ret: String,
         name: String,
         params: Vec<Ast>,
-        body: Box<Ast>,
+        body: Option<Box<Ast>>,
     },
     Param {
         ty: String,
@@ -100,6 +127,17 @@ pub enum Ast {
         object: Box<Ast>,
         name: String,
     },
+    Index {
+        array: Box<Ast>,
+        index: Box<Ast>,
+    },
+    ArrayLit(Vec<Ast>),
+    New {
+        class: String,
+        args: Vec<Ast>,
+    },
+    DynamicCast(Box<Ast>),
+    SelfRef,
 
     Int(i64),
     Float(f64),
@@ -140,6 +178,23 @@ impl Ast {
         match self {
             Ast::OptExpr(o) => o,
             _ => None,
+        }
+    }
+
+    pub fn at(line: usize, col: usize, inner: Ast) -> Ast {
+        Ast::At(
+            Location {
+                row: line as u32,
+                col: col as u32,
+            },
+            Box::new(inner),
+        )
+    }
+
+    pub fn into_opt_ident(self) -> Option<String> {
+        match self {
+            Ast::Empty => None,
+            other => Some(other.into_ident()),
         }
     }
 }
