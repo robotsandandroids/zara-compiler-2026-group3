@@ -7,7 +7,7 @@ declaration = function | archetype | class | impl | type_alias ;
 # A function has a block body, a single-statement body, or is a prototype ending in ;
 function = "fn" type identifier "(" [ parameter_list ] ")" function_body ;
 function_body = ";" | block | statement ;
-parameter_list = parameter { "," parameter } ;
+parameter_list = parameter { "," parameter } [ "," ] ;
 parameter = type identifier ;
 
 # Types: "int", "Dog", pointers such as "Dog *", and arrays such as "int[]"
@@ -77,7 +77,7 @@ primary = identifier | integer | string | "self" | "true" | "false"
         | "new" identifier "(" [ argument_list ] ")"
         | "dynamic_cast" "(" expression ")"
         | "(" expression ")" ;
-argument_list = expression { "," expression } ;
+argument_list = expression { "," expression } [ "," ] ;
 array_literal = "[" [ argument_list ] "]" ;
 
 # Lexical tokens 

@@ -415,22 +415,42 @@ impl<'a> Lexer<'a> {
             '0'..='9' => {
                 let mut num = String::new();
                 num.push(c);
-                while let Some(x) = self.peek()
-                    && x.is_numeric()
-                {
-                    num.push(x);
-                    self.advance();
-                }
                 let mut is_float = false;
-                if self.peek() == Some('.') {
-                    is_float = true;
-                    num.push('.');
-                    self.advance();
+                if c == '0' && matches!(self.peek(), Some('x' | 'X')) {
+                    let prefix = self.advance();
+                    num.push(prefix);
+                    let mut has_digits = false;
+                    while let Some(x) = self.peek()
+                        && x.is_ascii_hexdigit()
+                    {
+                        has_digits = true;
+                        num.push(x);
+                        self.advance();
+                    }
+                    if !has_digits {
+                        self.set_error(LexError::IllegalCharacter {
+                            src: self.named_source(),
+                            span: (self.token_start, num.len()).into(),
+                            ch: prefix,
+                        });
+                    }
+                } else {
                     while let Some(x) = self.peek()
                         && x.is_numeric()
                     {
                         num.push(x);
                         self.advance();
+                    }
+                    if self.peek() == Some('.') {
+                        is_float = true;
+                        num.push('.');
+                        self.advance();
+                        while let Some(x) = self.peek()
+                            && x.is_numeric()
+                        {
+                            num.push(x);
+                            self.advance();
+                        }
                     }
                 }
                 let len = num.len() as u32 - 1;
@@ -875,5 +895,26 @@ mod tests {
             kinds,
             vec![&LParen, &RParen, &LBrack, &RBrack, &LBrace, &RBrace]
         );
+    }
+
+    #[test]
+    fn hex_literals_and_invalid_prefix() {
+        let mut lexer = Lexer::new("test", "0xFF 0X1a2B 0x0");
+        let kinds: Vec<_> = lexer.by_ref().map(|t| t.kind).collect();
+        assert!(lexer.take_error().is_none());
+        assert_eq!(
+            kinds,
+            vec![
+                TokenKind::Int("0xFF".into()),
+                TokenKind::Int("0X1a2B".into()),
+                TokenKind::Int("0x0".into()),
+            ]
+        );
+        assert_eq!(token::parse_int_literal("0xFF").unwrap(), 255);
+        assert_eq!(token::parse_int_literal("0X1a2B").unwrap(), 0x1a2B);
+
+        let mut bad = Lexer::new("test", "0x");
+        let _ = bad.by_ref().collect::<Vec<_>>();
+        assert!(bad.take_error().is_some());
     }
 }
