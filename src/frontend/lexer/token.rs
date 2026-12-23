@@ -77,3 +77,21 @@ pub struct Token {
     /// Byte offset immediately after this token in the source.
     pub end_offset: usize,
 }
+
+/// Parses a decimal or `0x`/`0X` hexadecimal integer literal into `i64`.
+pub fn parse_int_literal(s: &str) -> Result<i64, std::num::ParseIntError> {
+    if let Some(hex) = s.strip_prefix("0x").or_else(|| s.strip_prefix("0X")) {
+        i64::from_str_radix(hex, 16)
+    } else {
+        s.parse::<i64>()
+    }
+}
+
+/// Parses a decimal or `0x`/`0X` hexadecimal integer literal into `usize`.
+pub fn parse_usize_literal(s: &str) -> Result<usize, std::num::ParseIntError> {
+    if let Some(hex) = s.strip_prefix("0x").or_else(|| s.strip_prefix("0X")) {
+        usize::from_str_radix(hex, 16)
+    } else {
+        s.parse::<usize>()
+    }
+}

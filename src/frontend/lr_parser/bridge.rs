@@ -45,7 +45,10 @@ impl<'a> Tokenizer<'a, Ast> for ZaraTokenizer<'a> {
         let (sym, value): (&'static str, Ast) = match token.kind {
             TokenKind::Eof => return None,
 
-            TokenKind::Int(s) => ("INT_LIT", Ast::Int(s.parse().unwrap_or(0))),
+            TokenKind::Int(s) => (
+                "INT_LIT",
+                Ast::Int(crate::frontend::lexer::token::parse_int_literal(&s).unwrap_or(0)),
+            ),
             TokenKind::Float(s) => ("FLOAT_LIT", Ast::Float(s.parse().unwrap_or(0.0))),
             TokenKind::String(s) => ("STRING_LIT", Ast::Str(s)),
             TokenKind::True => ("TRUE", Ast::Bool(true)),

@@ -258,4 +258,21 @@ fn void main() {
         assert_eq!(program.len(), 1);
         assert!(parse("test", "fn void main() { int x = a && ; }").is_err());
     }
+
+    #[test]
+    fn allows_trailing_commas_in_params_and_args() {
+        let source = r#"
+fn int add(int a, int b,) {
+    return a + b;
+}
+fn void main() {
+    int sum = add(1, 2,);
+    writeln("done",);
+}
+"#;
+        let program = parse("test", source).unwrap();
+        assert_eq!(program.len(), 2);
+        assert!(parse("test", "fn void main() { writeln(,); }").is_err());
+        assert!(parse("test", "fn void f(,) {}").is_err());
+    }
 }

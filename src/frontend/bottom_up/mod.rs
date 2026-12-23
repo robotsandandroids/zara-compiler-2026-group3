@@ -463,13 +463,11 @@ impl<'a> Parser<'a> {
                 self.next_token(); // [
                 let size_tok = self.next_token().ok_or_else(|| self.unexpected_eof())?;
                 let size = match &size_tok.kind {
-                    TokenKind::Int(s) => {
-                        s.parse::<usize>()
-                            .map_err(|_| ParseError::InvalidArraySize {
-                                src: self.lexer.named_source(),
-                                span: self.token_span(&size_tok),
-                            })?
-                    }
+                    TokenKind::Int(s) => crate::frontend::lexer::token::parse_usize_literal(s)
+                        .map_err(|_| ParseError::InvalidArraySize {
+                            src: self.lexer.named_source(),
+                            span: self.token_span(&size_tok),
+                        })?,
                     _ => return Err(self.unexpected_token(&size_tok)),
                 };
                 self.expect(TokenKind::RBrack)?;
@@ -1080,9 +1078,11 @@ impl<'a> Parser<'a> {
         let token = self.next_token().ok_or_else(|| self.unexpected_eof())?;
         match token.kind {
             TokenKind::Int(ref s) => {
-                let value = s.parse::<i64>().map_err(|_| ParseError::InvalidInt {
-                    src: self.lexer.named_source(),
-                    span: self.token_span(&token),
+                let value = crate::frontend::lexer::token::parse_int_literal(s).map_err(|_| {
+                    ParseError::InvalidInt {
+                        src: self.lexer.named_source(),
+                        span: self.token_span(&token),
+                    }
                 })?;
                 self.record(format!("shift int({value})"), "int");
                 Ok(Node::new(ExprKind::IntLit(value), token.pos))
