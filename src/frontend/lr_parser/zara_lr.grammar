@@ -57,6 +57,7 @@ ForOpt --> FOR IDENT:c { Ast::Ident(c.value.into_ident()) }
 ForOpt --> { Ast::Empty }
 
 ParamsOpt --> Params:p { p.value }
+ParamsOpt --> Params:p COMMA { p.value }
 ParamsOpt --> { Ast::List(Vec::new()) }
 
 Params --> Params:p COMMA Param:x { let mut v = p.value.into_list(); v.push(x.value); Ast::List(v) }
@@ -198,6 +199,7 @@ Primary --> Primary:p PLUSPLUS { Ast::at(p.line, p.column, Ast::PostfixUpdate { 
 Primary --> Primary:p MINUSMINUS { Ast::at(p.line, p.column, Ast::PostfixUpdate { op: "--".into(), expr: Box::new(p.value) }) }
 
 ArgsOpt --> Args:a { a.value }
+ArgsOpt --> Args:a COMMA { a.value }
 ArgsOpt --> { Ast::List(Vec::new()) }
 
 Args --> Args:a COMMA Expr:e { let mut v = a.value.into_list(); v.push(e.value); Ast::List(v) }
