@@ -45,6 +45,8 @@ pub struct Analyzer {
     archetypes: HashMap<String, ArchetypeInfo>,
     type_aliases: Vec<HashMap<String, Type>>,
     builtins: HashSet<String>,
+    loop_depth: usize,
+    current_impl_target: Option<String>,
 }
 
 impl Analyzer {
@@ -58,6 +60,8 @@ impl Analyzer {
             archetypes: HashMap::new(),
             type_aliases: vec![HashMap::new()],
             builtins: HashSet::new(),
+            loop_depth: 0,
+            current_impl_target: None,
         };
         analyzer.register_builtins();
         analyzer
@@ -216,9 +220,11 @@ impl Analyzer {
                     self.analyze_function(function, declaration.pos);
                 }
                 DeclKind::Impl(impl_decl) => {
+                    let prev_impl = self.current_impl_target.replace(impl_decl.target.clone());
                     for method_node in &impl_decl.methods {
                         self.analyze_function(&method_node.kind, method_node.pos);
                     }
+                    self.current_impl_target = prev_impl;
                 }
                 DeclKind::Archetype(archetype) => {
                     for method_node in &archetype.methods {
@@ -525,6 +531,7 @@ impl Analyzer {
             );
         }
 
+        let prev_impl = self.current_impl_target.replace(impl_decl.target.clone());
         let mut impl_methods = HashMap::new();
         for method_node in &impl_decl.methods {
             let method = &method_node.kind;
@@ -550,6 +557,7 @@ impl Analyzer {
                 class_info.methods.insert(method.name.clone(), sig);
             }
         }
+        self.current_impl_target = prev_impl;
 
         if let Some(arch_name) = &arch_name_opt
             && let Some(arch_info) = self.archetypes.get(arch_name).cloned()
@@ -769,15 +777,29 @@ impl Analyzer {
 
             StmtKind::While { condition, body } => {
                 self.analyze_expr(condition);
+                self.loop_depth += 1;
                 self.analyze_stmt(body);
+                self.loop_depth -= 1;
             }
 
             StmtKind::DoWhile { body, condition } => {
+                self.loop_depth += 1;
                 self.analyze_stmt(body);
+                self.loop_depth -= 1;
                 self.analyze_expr(condition);
             }
 
-            StmtKind::Break | StmtKind::Continue => {}
+            StmtKind::Break => {
+                if self.loop_depth == 0 {
+                    self.push_error("'break' statement outside of a loop.", statement.pos);
+                }
+            }
+
+            StmtKind::Continue => {
+                if self.loop_depth == 0 {
+                    self.push_error("'continue' statement outside of a loop.", statement.pos);
+                }
+            }
 
             StmtKind::For {
                 init,
@@ -799,7 +821,9 @@ impl Analyzer {
                     self.analyze_expr(update);
                 }
 
+                self.loop_depth += 1;
                 self.analyze_stmt(body);
+                self.loop_depth -= 1;
 
                 self.exit_scope();
             }
@@ -838,7 +862,12 @@ impl Analyzer {
                 }
             }
 
-            ExprKind::DynamicCast(expr) | ExprKind::Deref(expr) | ExprKind::AddressOf(expr) => {
+            ExprKind::DynamicCast(expr) | ExprKind::Deref(expr) => {
+                self.analyze_expr(expr);
+            }
+
+            ExprKind::AddressOf(expr) => {
+                self.validate_lvalue(expr, "take address of");
                 self.analyze_expr(expr);
             }
 
@@ -854,13 +883,17 @@ impl Analyzer {
             }
 
             ExprKind::Assign { target, value } | ExprKind::CompoundAssign { target, value, .. } => {
+                self.validate_lvalue(target, "assign to");
                 self.analyze_expr(target);
                 self.analyze_expr(value);
             }
 
-            ExprKind::PrefixUpdate { expr, .. }
-            | ExprKind::PostfixUpdate { expr, .. }
-            | ExprKind::Unary { expr, .. } => {
+            ExprKind::PrefixUpdate { expr, .. } | ExprKind::PostfixUpdate { expr, .. } => {
+                self.validate_lvalue(expr, "modify");
+                self.analyze_expr(expr);
+            }
+
+            ExprKind::Unary { expr, .. } => {
                 self.analyze_expr(expr);
             }
 
@@ -869,11 +902,48 @@ impl Analyzer {
                 self.analyze_expr(right);
             }
 
+            ExprKind::SelfRef => {
+                if self.current_impl_target.is_none() {
+                    self.push_error(
+                        "'self' can only be used inside an impl method.",
+                        expression.pos,
+                    );
+                }
+            }
+
             ExprKind::IntLit(_)
             | ExprKind::FloatLit(_)
             | ExprKind::StringLit(_)
-            | ExprKind::BoolLit(_)
-            | ExprKind::SelfRef => {}
+            | ExprKind::BoolLit(_) => {}
+        }
+    }
+
+    fn validate_lvalue(&mut self, expr: &ExprNode, action: &str) {
+        match &expr.kind {
+            ExprKind::Variable(name) => {
+                if let Some(info) = self.scopes.lookup(name)
+                    && info.kind != Symbol::Variable
+                {
+                    self.push_error(
+                        format!("Cannot {} non-variable '{}'.", action, name),
+                        expr.pos,
+                    );
+                }
+            }
+            ExprKind::Field { object, name } => {
+                if matches!(object.kind, ExprKind::SelfRef)
+                    && let Some(cls) = &self.current_impl_target
+                    && let Some(info) = self.classes.get(&self.resolve_class_name(cls))
+                    && info.methods.contains_key(name)
+                    && !info.fields.contains_key(name)
+                {
+                    self.push_error(format!("Cannot {} method '{}'.", action, name), expr.pos);
+                }
+            }
+            ExprKind::Index { .. } | ExprKind::Deref(_) => {}
+            _ => {
+                self.push_error(format!("Invalid target to {}.", action), expr.pos);
+            }
         }
     }
 
@@ -1277,6 +1347,218 @@ mod tests {
             analyzer.errors()[0]
                 .message
                 .contains("Undefined type 'Local'")
+        );
+    }
+
+    #[test]
+    fn rejects_break_and_continue_outside_loops() {
+        let mut analyzer = Analyzer::new();
+        let program = crate::frontend::parser::parse(
+            "test",
+            r#"
+            fn void main() {
+                break;
+                continue;
+            }
+            "#,
+        )
+        .unwrap();
+
+        analyzer.analyze(&program);
+        assert!(
+            analyzer
+                .errors()
+                .iter()
+                .any(|e| e.message.contains("'break' statement outside of a loop"))
+        );
+        assert!(
+            analyzer
+                .errors()
+                .iter()
+                .any(|e| e.message.contains("'continue' statement outside of a loop"))
+        );
+    }
+
+    #[test]
+    fn allows_break_and_continue_inside_loops() {
+        let mut analyzer = Analyzer::new();
+        let program = crate::frontend::parser::parse(
+            "test",
+            r#"
+            fn void main() {
+                int i = 0;
+                while (i < 10) {
+                    i++;
+                    if (i == 5) {
+                        continue;
+                    }
+                    break;
+                }
+                for (int j = 0; j < 3; j++) {
+                    break;
+                }
+            }
+            "#,
+        )
+        .unwrap();
+
+        analyzer.analyze(&program);
+        assert!(analyzer.errors().is_empty(), "{:?}", analyzer.errors());
+    }
+
+    #[test]
+    fn rejects_self_outside_impl_and_allows_inside_impl() {
+        let mut analyzer = Analyzer::new();
+        let program = crate::frontend::parser::parse(
+            "test",
+            r#"
+            class Dog {
+                string name;
+            }
+            impl Dog {
+                fn string get_name() {
+                    return self.name;
+                }
+            }
+            fn void main() {
+                self;
+            }
+            "#,
+        )
+        .unwrap();
+
+        analyzer.analyze(&program);
+        assert_eq!(analyzer.errors().len(), 1);
+        assert!(
+            analyzer.errors()[0]
+                .message
+                .contains("'self' can only be used inside an impl method")
+        );
+    }
+
+    #[test]
+    fn rejects_invalid_update_target() {
+        let mut analyzer = Analyzer::new();
+        let body = block(vec![Node::new(
+            StmtKind::Expr(Node::new(
+                ExprKind::PrefixUpdate {
+                    op: crate::frontend::parser::ast::UpdateOp::Inc,
+                    expr: Box::new(Node::new(ExprKind::IntLit(1), location(2, 5))),
+                },
+                location(2, 5),
+            )),
+            location(2, 5),
+        )]);
+        let program = vec![function("main", vec![], Some(body))];
+
+        analyzer.analyze(&program);
+        assert!(
+            analyzer
+                .errors()
+                .iter()
+                .any(|e| e.message.contains("Invalid target to modify"))
+        );
+    }
+
+    #[test]
+    fn rejects_assigning_to_functions_classes_methods_and_address_of_literal() {
+        let mut analyzer = Analyzer::new();
+        let program = crate::frontend::parser::parse(
+            "test",
+            r#"
+            class Dog {}
+            impl Dog {
+                fn void bark() {}
+                fn void test() {
+                    self.bark = 1;
+                }
+            }
+            fn int f() {
+                f = 1;
+                return 0;
+            }
+            fn void main() {
+                writeln = 1;
+                Dog = 1;
+            }
+            "#,
+        )
+        .unwrap();
+
+        analyzer.analyze(&program);
+        let msgs: Vec<&str> = analyzer
+            .errors()
+            .iter()
+            .map(|e| e.message.as_str())
+            .collect();
+        assert!(
+            msgs.iter()
+                .any(|m| m.contains("Cannot assign to method 'bark'"))
+        );
+        assert!(
+            msgs.iter()
+                .any(|m| m.contains("Cannot assign to non-variable 'f'"))
+        );
+        assert!(
+            msgs.iter()
+                .any(|m| m.contains("Cannot assign to non-variable 'writeln'"))
+        );
+        assert!(
+            msgs.iter()
+                .any(|m| m.contains("Cannot assign to non-variable 'Dog'"))
+        );
+
+        let mut addr_analyzer = Analyzer::new();
+        let body = block(vec![Node::new(
+            StmtKind::Expr(Node::new(
+                ExprKind::AddressOf(Box::new(Node::new(ExprKind::IntLit(1), location(2, 5)))),
+                location(2, 5),
+            )),
+            location(2, 5),
+        )]);
+        addr_analyzer.analyze(&vec![function("main", vec![], Some(body))]);
+        assert!(
+            addr_analyzer
+                .errors()
+                .iter()
+                .any(|e| e.message.contains("Invalid target to take address of"))
+        );
+    }
+
+    #[test]
+    fn analyzes_archetype_method_bodies_for_control_flow_and_self() {
+        let mut analyzer = Analyzer::new();
+        let program = crate::frontend::parser::parse(
+            "test",
+            r#"
+            archetype Animal {
+                fn void move() {
+                    self;
+                    break;
+                    writeln = 1;
+                }
+            }
+            "#,
+        )
+        .unwrap();
+
+        analyzer.analyze(&program);
+        let msgs: Vec<&str> = analyzer
+            .errors()
+            .iter()
+            .map(|e| e.message.as_str())
+            .collect();
+        assert!(
+            msgs.iter()
+                .any(|m| m.contains("'self' can only be used inside an impl method"))
+        );
+        assert!(
+            msgs.iter()
+                .any(|m| m.contains("'break' statement outside of a loop"))
+        );
+        assert!(
+            msgs.iter()
+                .any(|m| m.contains("Cannot assign to non-variable 'writeln'"))
         );
     }
 }
