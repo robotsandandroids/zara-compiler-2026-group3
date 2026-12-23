@@ -1,0 +1,7 @@
+fn int calculate(int x, int y) {
+    return x + y;
+}
+
+fn int main() {
+    return calculate(10, 20);
+}

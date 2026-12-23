@@ -1,0 +1,4 @@
+fn int main() {
+    int age = age;
+    return age;
+}

@@ -1,6 +1,7 @@
 use super::symbol::SymbolInfo;
 use std::collections::HashMap;
 use std::collections::hash_map::Entry;
+use crate::frontend::sem_analysis::symbol::SymbolId;
 
 #[derive(Debug, PartialEq, Clone)]
 pub struct SymbolTable {
@@ -53,8 +54,9 @@ mod tests {
     use crate::frontend::sem_analysis::symbol::{Symbol, Value};
     use utils::Location;
 
-    fn create_symbol(value: i64) -> SymbolInfo {
+    fn create_symbol(id: u32, value: i64) -> SymbolInfo {
         SymbolInfo {
+            id: SymbolId(id),
             kind: Symbol::Variable,
             data_type: Type::Int,
             value: Some(Value::Int(value)),
@@ -65,7 +67,7 @@ mod tests {
     #[test]
     fn test_add_symbol() {
         let mut table = SymbolTable::new();
-        let info = create_symbol(30);
+        let info = create_symbol(2, 30);
         let result = table.add("age".to_string(), info);
         assert!(result);
         assert!(table.search("age"));
@@ -75,9 +77,9 @@ mod tests {
     fn test_reject_duplicate_symbol() {
         let mut table = SymbolTable::new();
 
-        assert!(table.add("age".to_string(), create_symbol(20)));
+        assert!(table.add("age".to_string(), create_symbol(1, 20)));
 
-        assert!(!table.add("age".to_string(), create_symbol(30)));
+        assert!(!table.add("age".to_string(), create_symbol(2, 30)));
 
         let stored = table.retrieve("age").unwrap();
 
@@ -89,9 +91,9 @@ mod tests {
     fn test_update_existing_symbol() {
         let mut table = SymbolTable::new();
 
-        table.add("age".to_string(), create_symbol(20));
+        table.add("age".to_string(), create_symbol(1, 20));
 
-        assert!(table.update("age", create_symbol(25)));
+        assert!(table.update("age", create_symbol(1, 25)));
 
         let stored = table.retrieve("age").unwrap();
 
@@ -103,7 +105,7 @@ mod tests {
     fn test_update_nonexistent_symbol() {
         let mut table = SymbolTable::new();
 
-        assert!(!table.update("age", create_symbol(25)));
+        assert!(!table.update("age", create_symbol(3, 25)));
     }
 
     // Test searching for an existing symbol
@@ -111,7 +113,7 @@ mod tests {
     fn test_search_existing_symbol() {
         let mut table = SymbolTable::new();
 
-        table.add("age".to_string(), create_symbol(20));
+        table.add("age".to_string(), create_symbol(1, 20));
 
         assert!(table.search("age"));
     }
@@ -128,7 +130,7 @@ mod tests {
     fn test_retrieve_existing_symbol() {
         let mut table = SymbolTable::new();
 
-        table.add("age".to_string(), create_symbol(20));
+        table.add("age".to_string(), create_symbol(1, 20));
 
         let stored = table.retrieve("age");
 
