@@ -1,5 +1,8 @@
+use miette::{Diagnostic, NamedSource, Report, SourceOffset, SourceSpan};
 use std::collections::{HashMap, HashSet};
 use std::fmt;
+use std::sync::Arc;
+use thiserror::Error;
 use utils::Location;
 
 use crate::frontend::parser::ast::{
@@ -15,6 +18,62 @@ use super::symbol::{Symbol, SymbolId, SymbolInfo, Value};
 pub struct SemanticError {
     pub message: String,
     pub position: Location,
+}
+
+#[derive(Error, Debug, Diagnostic)]
+#[error("{message}")]
+#[diagnostic(code(semantic::error))]
+struct SemanticDiagnostic {
+    message: String,
+    #[source_code]
+    src: Arc<NamedSource<String>>,
+    #[label("semantic error")]
+    span: SourceSpan,
+}
+
+#[derive(Error, Debug, Diagnostic)]
+#[error("{message}")]
+#[diagnostic(code(semantic::error))]
+struct SemanticPlainDiagnostic {
+    message: String,
+}
+
+impl SemanticError {
+    /// Converts this semantic error into a miette [`Report`] anchored to `source`.
+    pub fn to_report(&self, name: &str, source: &str) -> Report {
+        self.to_report_with_source(Arc::new(NamedSource::new(name, source.to_string())), source)
+    }
+
+    fn to_report_with_source(&self, src: Arc<NamedSource<String>>, source: &str) -> Report {
+        if self.position == (Location { row: 0, col: 0 }) {
+            return Report::new(SemanticPlainDiagnostic {
+                message: self.message.clone(),
+            });
+        }
+        let offset = SourceOffset::from_location(
+            source,
+            self.position.row as usize,
+            self.position.col as usize,
+        );
+        let len = token_span_len(source, offset.offset());
+        Report::new(SemanticDiagnostic {
+            message: self.message.clone(),
+            src,
+            span: SourceSpan::new(offset, len),
+        })
+    }
+}
+
+fn token_span_len(source: &str, start: usize) -> usize {
+    let Some(rest) = source.get(start..) else {
+        return 1;
+    };
+    let ident_len: usize = rest
+        .chars()
+        .take_while(|c| c.is_alphanumeric() || *c == '_')
+        .map(char::len_utf8)
+        .sum();
+    if ident_len > 0 { ident_len } else { 1 }
 }
 
 #[derive(Debug, Clone)]
@@ -1531,6 +1590,16 @@ impl Analyzer {
     pub fn print_errors(&self) {
         for error in &self.errors {
             eprintln!("{}", error);
+        }
+    }
+
+    pub fn print_diagnostics(&self, name: &str, source: &str) {
+        let src = Arc::new(NamedSource::new(name, source.to_string()));
+        for error in &self.errors {
+            eprintln!(
+                "{:?}",
+                error.to_report_with_source(Arc::clone(&src), source)
+            );
         }
     }
 

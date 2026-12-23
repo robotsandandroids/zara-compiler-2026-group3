@@ -95,11 +95,11 @@ fn parse_with(parser: ParserKind, name: &str, source: &str) -> Result<String, St
             let mut text = String::new();
             for (i, step) in out.trace.iter().enumerate() {
                 text.push_str(&format!(
-                        "{:>3}. {:<50} | lookahead={:<12} | stack={}\n",
-                        i + 1,
-                        step.action,
-                        step.lookahead,
-                        step.stack
+                    "{:>3}. {:<50} | lookahead={:<12} | stack={}\n",
+                    i + 1,
+                    step.action,
+                    step.lookahead,
+                    step.stack
                 ));
             }
             if !out.conflicts.is_empty() {
@@ -147,19 +147,14 @@ fn main() -> ExitCode {
             // Stage 1: Parse the source into an AST.
             let program = match parser {
                 ParserKind::RecursiveDescent => {
-                    parser::parse(&name, &source)
-                        .map_err(|err| format!("{:?}", Report::new(err)))
+                    parser::parse(&name, &source).map_err(|err| format!("{:?}", Report::new(err)))
                 }
 
-                ParserKind::Lr => {
-                    lr_parser::parse(&name, &source)
-                        .map_err(|err| format!("{:?}", Report::new(err)))
-                }
+                ParserKind::Lr => lr_parser::parse(&name, &source)
+                    .map_err(|err| format!("{:?}", Report::new(err))),
 
                 ParserKind::BottomUp => {
-                    eprintln!(
-                        "Bottom-up parser is not yet supported for semantic analysis."
-                    );
+                    eprintln!("Bottom-up parser is not yet supported for semantic analysis.");
                     return ExitCode::from(1);
                 }
             };
@@ -170,20 +165,17 @@ fn main() -> ExitCode {
                     eprintln!("{err}");
                     return ExitCode::from(1);
                 }
-            };            // Stage 2: Perform semantic analysis.
+            }; // Stage 2: Perform semantic analysis.
             let mut analyzer = Analyzer::new();
             let errors = analyzer.analyze(&program);
             let has_errors = !errors.is_empty();
 
             if has_errors {
-                analyzer.print_errors();
+                analyzer.print_diagnostics(&name, &source);
                 return ExitCode::from(1);
             }
 
-            println!(
-                "Semantic analysis passed: {}",
-                file_path.display()
-            );
+            println!("Semantic analysis passed: {}", file_path.display());
         }
 
         return ExitCode::SUCCESS;
@@ -297,5 +289,38 @@ mod tests {
         let lr = parse_with(ParserKind::Lr, "test", source).unwrap();
         assert!(rd.contains("Binary"));
         assert!(lr.contains("Binary"));
+    }
+
+    #[test]
+    fn analyze_cli_accepts_valid_examples_and_rejects_invalid_example() {
+        for path in [
+            "examples/functions.zara",
+            "examples/scopes.zara",
+            "examples/alias.zara",
+            "examples/conditionals.zara",
+            "examples/loops.zara",
+            "examples/arrays.zara",
+        ] {
+            let source = fs::read_to_string(path).unwrap();
+            let program = parser::parse(path, &source).unwrap();
+            let mut analyzer = Analyzer::new();
+            let errors = analyzer.analyze(&program);
+            assert!(
+                errors.is_empty(),
+                "expected {path} to pass semantic analysis, got: {:?}",
+                errors
+            );
+        }
+
+        let bad_source = fs::read_to_string("examples/analyze.zara").unwrap();
+        let bad_program = parser::parse("examples/analyze.zara", &bad_source).unwrap();
+        let mut analyzer = Analyzer::new();
+        let errors = analyzer.analyze(&bad_program);
+        assert!(!errors.is_empty());
+        let rendered = format!(
+            "{:?}",
+            errors[0].to_report("examples/analyze.zara", &bad_source)
+        );
+        assert!(rendered.contains("Undefined identifier 'age'"));
     }
 }
