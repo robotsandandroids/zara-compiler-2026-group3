@@ -56,8 +56,8 @@ impl<'a> Tokenizer<'a, Ast> for ZaraTokenizer<'a> {
             TokenKind::If => ("IF", Ast::Empty),
             TokenKind::Else => ("ELSE", Ast::Empty),
             TokenKind::Do => ("DO", Ast::Empty),
-            TokenKind::SelfKw => ("IDENT", Ast::Ident("self".into())),
-            TokenKind::DynamicCast => ("IDENT", Ast::Ident("dynamic_cast".into())),
+            TokenKind::SelfKw => ("SELF", Ast::Empty),
+            TokenKind::DynamicCast => ("DYNAMIC_CAST", Ast::Empty),
 
             TokenKind::SemiColon => ("SEMI", Ast::Empty),
             TokenKind::LBrack => ("LBRACK", Ast::Empty),
