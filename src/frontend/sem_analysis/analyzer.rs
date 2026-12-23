@@ -3,8 +3,8 @@ use std::fmt;
 use utils::Location;
 
 use crate::frontend::parser::ast::{
-    ArchetypeDecl, ClassDecl, DeclKind, DeclNode, ExprKind, ExprNode, FunctionDecl, ImplDecl,
-    Program, StmtKind, StmtNode, Type,
+    ArchetypeDecl, BinaryOp, ClassDecl, CompoundAssignOp, DeclKind, DeclNode, ExprKind, ExprNode,
+    FunctionDecl, ImplDecl, Program, StmtKind, StmtNode, Type, UnaryOp,
 };
 
 use super::scope::ScopeArena;
@@ -43,10 +43,13 @@ pub struct Analyzer {
     errors: Vec<SemanticError>,
     classes: HashMap<String, ClassInfo>,
     archetypes: HashMap<String, ArchetypeInfo>,
+    archetype_impls: HashMap<String, HashSet<String>>,
+    functions: HashMap<String, FunctionSig>,
     type_aliases: Vec<HashMap<String, Type>>,
     builtins: HashSet<String>,
     loop_depth: usize,
     current_impl_target: Option<String>,
+    current_return_type: Option<Type>,
 }
 
 impl Analyzer {
@@ -58,10 +61,13 @@ impl Analyzer {
             errors: Vec::new(),
             classes: HashMap::new(),
             archetypes: HashMap::new(),
+            archetype_impls: HashMap::new(),
+            functions: HashMap::new(),
             type_aliases: vec![HashMap::new()],
             builtins: HashSet::new(),
             loop_depth: 0,
             current_impl_target: None,
+            current_return_type: None,
         };
         analyzer.register_builtins();
         analyzer
@@ -258,6 +264,13 @@ impl Analyzer {
                     );
                     return false;
                 }
+                self.functions.insert(
+                    function.name.clone(),
+                    FunctionSig {
+                        params: function.params.iter().map(|p| p.ty.clone()).collect(),
+                        return_type: function.return_type.clone(),
+                    },
+                );
                 true
             }
             DeclKind::Class(class) => {
@@ -376,6 +389,22 @@ impl Analyzer {
         }
     }
 
+    fn validate_value_type(&mut self, ty: &Type, position: Location) {
+        self.validate_type(ty, position);
+        match self.resolve_type(ty) {
+            Type::Void => {
+                self.push_error(
+                    "Type 'void' cannot be used for variables, parameters, or fields.",
+                    position,
+                );
+            }
+            Type::Array(inner, _) if self.resolve_type(&inner) == Type::Void => {
+                self.push_error("Array element type cannot be 'void'.", position);
+            }
+            _ => {}
+        }
+    }
+
     fn validate_type(&mut self, ty: &Type, position: Location) {
         match ty {
             Type::Void | Type::Int | Type::Float | Type::String | Type::Bool => {}
@@ -426,7 +455,7 @@ impl Analyzer {
 
         let mut fields = HashMap::new();
         for field in &class.fields {
-            self.validate_type(&field.ty, position);
+            self.validate_value_type(&field.ty, position);
             if fields
                 .insert(field.name.clone(), field.ty.clone())
                 .is_some()
@@ -466,7 +495,7 @@ impl Analyzer {
             let mut param_names = HashSet::new();
             let mut param_types = Vec::with_capacity(method.params.len());
             for param in &method.params {
-                self.validate_type(&param.ty, method_node.pos);
+                self.validate_value_type(&param.ty, method_node.pos);
                 if !param_names.insert(param.name.clone()) {
                     self.push_error(
                         format!(
@@ -562,9 +591,11 @@ impl Analyzer {
         if let Some(arch_name) = &arch_name_opt
             && let Some(arch_info) = self.archetypes.get(arch_name).cloned()
         {
+            let mut conforms = true;
             for (req_name, req_sig) in &arch_info.methods {
                 match impl_methods.get(req_name) {
                     None => {
+                        conforms = false;
                         self.push_error(
                             format!(
                                 "Class '{}' is missing method '{}' required by archetype '{}'.",
@@ -574,6 +605,7 @@ impl Analyzer {
                         );
                     }
                     Some(found_sig) if found_sig.params.len() != req_sig.params.len() => {
+                        conforms = false;
                         self.push_error(
                             format!(
                                 "Method '{}' in impl of '{}' for '{}' has {} parameters, expected {}.",
@@ -594,6 +626,7 @@ impl Analyzer {
                             .enumerate()
                         {
                             if self.resolve_type(found_param) != self.resolve_type(req_param) {
+                                conforms = false;
                                 self.push_error(
                                     format!(
                                         "Parameter {} of method '{}' in impl of '{}' for '{}' has type {:?}, expected {:?}.",
@@ -611,6 +644,7 @@ impl Analyzer {
                         if self.resolve_type(&found_sig.return_type)
                             != self.resolve_type(&req_sig.return_type)
                         {
+                            conforms = false;
                             self.push_error(
                                 format!(
                                     "Method '{}' in impl of '{}' for '{}' has return type {:?}, expected {:?}.",
@@ -626,16 +660,25 @@ impl Analyzer {
                     }
                 }
             }
+            if conforms {
+                self.archetype_impls
+                    .entry(target_name)
+                    .or_default()
+                    .insert(arch_name.clone());
+            }
         }
     }
 
     /// Creates a function scope and registers its parameters.
     fn analyze_function(&mut self, function: &FunctionDecl, function_position: Location) {
         self.validate_type(&function.return_type, function_position);
+        let prev_return = self
+            .current_return_type
+            .replace(function.return_type.clone());
         self.enter_scope();
 
         for parameter in &function.params {
-            self.validate_type(&parameter.ty, function_position);
+            self.validate_value_type(&parameter.ty, function_position);
             let registered = self.declare_symbol(
                 parameter.name.clone(),
                 Symbol::Variable,
@@ -656,23 +699,146 @@ impl Analyzer {
 
         if let Some(body) = &function.body {
             self.analyze_stmt(body);
+            if self.resolve_type(&function.return_type) != Type::Void
+                && !Self::stmt_always_returns(body)
+            {
+                self.push_error(
+                    format!(
+                        "Function '{}' may not return a value on all code paths.",
+                        function.name
+                    ),
+                    function_position,
+                );
+            }
         }
 
         self.exit_scope();
+        self.current_return_type = prev_return;
     }
-    /// Resolves an identifier against the current scope and its parents.
-    fn resolve_name(&mut self, name: &str, position: Location) {
+
+    fn stmt_always_returns(stmt: &StmtNode) -> bool {
+        match &stmt.kind {
+            StmtKind::Return(_) => true,
+            StmtKind::Block(stmts) => stmts.iter().any(Self::stmt_always_returns),
+            StmtKind::If {
+                then_branch,
+                else_branch: Some(else_branch),
+                ..
+            } => Self::stmt_always_returns(then_branch) && Self::stmt_always_returns(else_branch),
+            _ => false,
+        }
+    }
+
+    /// Resolves a value identifier against the current scope and its parents.
+    fn resolve_name(&mut self, name: &str, position: Location) -> Option<Type> {
         match self.scopes.lookup(name) {
             Some(info) => {
                 self.resolutions.insert(position, info.id);
+                if info.kind != Symbol::Variable {
+                    self.push_error(format!("'{}' is not a value.", name), position);
+                    return None;
+                }
+                Some(info.data_type)
             }
             None => {
-                self.errors.push(SemanticError {
-                    message: format!("Undefined identifier '{}'.", name),
-                    position,
-                });
+                self.push_error(format!("Undefined identifier '{}'.", name), position);
+                None
             }
         }
+    }
+
+    fn is_subtype_or_impl(&self, sub: &str, sup: &str) -> bool {
+        if sub == sup {
+            return true;
+        }
+        let mut visited = HashSet::new();
+        let mut current = Some(sub.to_string());
+        while let Some(name) = current {
+            if !visited.insert(name.clone()) {
+                break;
+            }
+            if name == sup {
+                return true;
+            }
+            if self
+                .archetype_impls
+                .get(&name)
+                .is_some_and(|impls| impls.contains(sup))
+            {
+                return true;
+            }
+            current = self.classes.get(&name).and_then(|c| c.extends.clone());
+        }
+        false
+    }
+
+    fn is_assignable(&self, expected: &Type, actual: &Type) -> bool {
+        let exp = self.resolve_type(expected);
+        let act = self.resolve_type(actual);
+        if exp == act {
+            return true;
+        }
+        match (&exp, &act) {
+            (Type::Array(e_inner, None), Type::Array(a_inner, _)) => {
+                self.resolve_type(e_inner) == self.resolve_type(a_inner)
+            }
+            (Type::Named(sup), Type::Named(sub)) => self.is_subtype_or_impl(sub, sup),
+            (Type::Pointer(e_inner), Type::Pointer(a_inner)) => {
+                self.resolve_type(e_inner) == self.resolve_type(a_inner)
+            }
+            (Type::Pointer(e_inner), Type::Named(sub)) => match e_inner.as_ref() {
+                Type::Named(sup) => self.is_subtype_or_impl(sub, sup),
+                _ => false,
+            },
+            _ => false,
+        }
+    }
+
+    fn is_numeric(&self, ty: &Type) -> bool {
+        matches!(self.resolve_type(ty), Type::Int | Type::Float)
+    }
+
+    fn lookup_class_field(&self, class_name: &str, field_name: &str) -> Option<Type> {
+        let mut visited = HashSet::new();
+        let mut current = Some(class_name.to_string());
+        while let Some(name) = current {
+            if !visited.insert(name.clone()) {
+                break;
+            }
+            if let Some(info) = self.classes.get(&name) {
+                if let Some(ty) = info.fields.get(field_name) {
+                    return Some(ty.clone());
+                }
+                current = info.extends.clone();
+            } else {
+                break;
+            }
+        }
+        None
+    }
+
+    fn lookup_method_sig(&self, type_name: &str, method_name: &str) -> Option<FunctionSig> {
+        if let Some(arch) = self.archetypes.get(type_name)
+            && let Some(sig) = arch.methods.get(method_name)
+        {
+            return Some(sig.clone());
+        }
+        let mut visited = HashSet::new();
+        let mut current = Some(type_name.to_string());
+        while let Some(name) = current {
+            if !visited.insert(name.clone()) {
+                break;
+            }
+            if let Some(info) = self.classes.get(&name) {
+                if let Some(sig) = info.methods.get(method_name) {
+                    return Some(sig.clone());
+                }
+                current = info.extends.clone();
+            } else {
+                break;
+            }
+        }
+        None
     }
 
     /// Returns the symbol ID associated with a resolved identifier location.
@@ -691,16 +857,54 @@ impl Analyzer {
             StmtKind::Empty => {}
 
             StmtKind::Return(expr) => {
-                if let Some(expr) = expr {
-                    self.analyze_expr(expr);
+                let expected = self.current_return_type.clone();
+                match (expr, expected) {
+                    (None, Some(exp)) if self.resolve_type(&exp) != Type::Void => {
+                        self.push_error(
+                            format!("Missing return value for function returning {:?}.", exp),
+                            statement.pos,
+                        );
+                    }
+                    (Some(expr), Some(exp)) => {
+                        let actual = self.analyze_expr_with_expected(expr, Some(&exp));
+                        if self.resolve_type(&exp) == Type::Void {
+                            self.push_error(
+                                "Cannot return a value from a void function.",
+                                statement.pos,
+                            );
+                        } else if let Some(act) = actual
+                            && !self.is_assignable(&exp, &act)
+                        {
+                            self.push_error(
+                                format!(
+                                    "Return type mismatch: expected {:?}, found {:?}.",
+                                    exp, act
+                                ),
+                                statement.pos,
+                            );
+                        }
+                    }
+                    (Some(expr), None) => {
+                        self.analyze_expr(expr);
+                    }
+                    (None, _) => {}
                 }
             }
 
             StmtKind::VarDecl { ty, name, init } => {
-                self.validate_type(ty, statement.pos);
+                self.validate_value_type(ty, statement.pos);
                 // Analyze the initializer before introducing the new name.
-                if let Some(expr) = init {
-                    self.analyze_expr(expr);
+                if let Some(expr) = init
+                    && let Some(actual) = self.analyze_expr_with_expected(expr, Some(ty))
+                    && !self.is_assignable(ty, &actual)
+                {
+                    self.push_error(
+                        format!(
+                            "Type mismatch in declaration of '{}': expected {:?}, found {:?}.",
+                            name, ty, actual
+                        ),
+                        statement.pos,
+                    );
                 }
 
                 if !self.declare_symbol(name.clone(), Symbol::Variable, ty.clone(), statement.pos) {
@@ -712,10 +916,19 @@ impl Analyzer {
             }
 
             StmtKind::VarDecls { ty, decls } => {
-                self.validate_type(ty, statement.pos);
+                self.validate_value_type(ty, statement.pos);
                 for declaration in decls {
-                    if let Some(expr) = &declaration.init {
-                        self.analyze_expr(expr);
+                    if let Some(expr) = &declaration.init
+                        && let Some(actual) = self.analyze_expr_with_expected(expr, Some(ty))
+                        && !self.is_assignable(ty, &actual)
+                    {
+                        self.push_error(
+                            format!(
+                                "Type mismatch in declaration of '{}': expected {:?}, found {:?}.",
+                                declaration.name, ty, actual
+                            ),
+                            statement.pos,
+                        );
                     }
 
                     if !self.declare_symbol(
@@ -767,7 +980,7 @@ impl Analyzer {
                 then_branch,
                 else_branch,
             } => {
-                self.analyze_expr(condition);
+                self.check_condition(condition);
                 self.analyze_stmt(then_branch);
 
                 if let Some(branch) = else_branch {
@@ -776,7 +989,7 @@ impl Analyzer {
             }
 
             StmtKind::While { condition, body } => {
-                self.analyze_expr(condition);
+                self.check_condition(condition);
                 self.loop_depth += 1;
                 self.analyze_stmt(body);
                 self.loop_depth -= 1;
@@ -786,7 +999,7 @@ impl Analyzer {
                 self.loop_depth += 1;
                 self.analyze_stmt(body);
                 self.loop_depth -= 1;
-                self.analyze_expr(condition);
+                self.check_condition(condition);
             }
 
             StmtKind::Break => {
@@ -814,7 +1027,7 @@ impl Analyzer {
                 }
 
                 if let Some(condition) = condition {
-                    self.analyze_expr(condition);
+                    self.check_condition(condition);
                 }
 
                 if let Some(update) = update {
@@ -830,23 +1043,63 @@ impl Analyzer {
         }
     }
 
-    /// Traverses expressions and resolves variable references.
-    fn analyze_expr(&mut self, expression: &ExprNode) {
+    fn check_condition(&mut self, condition: &ExprNode) {
+        if let Some(cond_ty) = self.analyze_expr(condition)
+            && self.resolve_type(&cond_ty) != Type::Bool
+        {
+            self.push_error(
+                format!("Condition must have type Bool, found {:?}.", cond_ty),
+                condition.pos,
+            );
+        }
+    }
+
+    /// Traverses expressions, resolves references, and checks types.
+    fn analyze_expr(&mut self, expression: &ExprNode) -> Option<Type> {
+        self.analyze_expr_with_expected(expression, None)
+    }
+
+    fn analyze_expr_with_expected(
+        &mut self,
+        expression: &ExprNode,
+        expected: Option<&Type>,
+    ) -> Option<Type> {
         match &expression.kind {
-            ExprKind::Variable(name) => {
-                self.resolve_name(name, expression.pos);
-            }
+            ExprKind::Variable(name) => self.resolve_name(name, expression.pos),
 
-            ExprKind::Call { callee, args } => {
-                self.analyze_expr(callee);
+            ExprKind::Call { callee, args } => self.analyze_call(callee, args, expression.pos),
 
-                for arg in args {
-                    self.analyze_expr(arg);
+            ExprKind::Field { object, name } => {
+                let obj_ty = self.analyze_expr(object)?;
+                let base_ty = match self.resolve_type(&obj_ty) {
+                    Type::Pointer(inner) => self.resolve_type(&inner),
+                    other => other,
+                };
+                if let Type::Named(type_name) = base_ty {
+                    if let Some(field_ty) = self.lookup_class_field(&type_name, name) {
+                        return Some(field_ty);
+                    }
+                    if self.lookup_method_sig(&type_name, name).is_some() {
+                        self.push_error(
+                            format!("Method '{}' on '{}' must be called.", name, type_name),
+                            expression.pos,
+                        );
+                        return None;
+                    }
+                    self.push_error(
+                        format!("Unknown field '{}' on type '{}'.", name, type_name),
+                        expression.pos,
+                    );
+                } else {
+                    self.push_error(
+                        format!(
+                            "Cannot access field '{}' on non-class type {:?}.",
+                            name, obj_ty
+                        ),
+                        expression.pos,
+                    );
                 }
-            }
-
-            ExprKind::Field { object, .. } => {
-                self.analyze_expr(object);
+                None
             }
 
             ExprKind::New { class, args } => {
@@ -856,65 +1109,382 @@ impl Analyzer {
                         format!("Cannot instantiate undefined class '{}'.", class),
                         expression.pos,
                     );
+                    for arg in args {
+                        self.analyze_expr(arg);
+                    }
+                    return None;
                 }
                 for arg in args {
                     self.analyze_expr(arg);
                 }
+                Some(Type::Named(resolved_class))
             }
 
-            ExprKind::DynamicCast(expr) | ExprKind::Deref(expr) => {
+            ExprKind::DynamicCast(expr) => {
                 self.analyze_expr(expr);
+                if let Some(exp) = expected {
+                    Some(exp.clone())
+                } else {
+                    self.push_error(
+                        "Cannot infer target type of 'dynamic_cast' without type context.",
+                        expression.pos,
+                    );
+                    None
+                }
+            }
+
+            ExprKind::Deref(expr) => {
+                let inner_ty = self.analyze_expr(expr)?;
+                match self.resolve_type(&inner_ty) {
+                    Type::Pointer(target) => Some(*target),
+                    other => {
+                        self.push_error(
+                            format!("Cannot dereference non-pointer type {:?}.", other),
+                            expression.pos,
+                        );
+                        None
+                    }
+                }
             }
 
             ExprKind::AddressOf(expr) => {
                 self.validate_lvalue(expr, "take address of");
-                self.analyze_expr(expr);
+                let inner_ty = self.analyze_expr(expr)?;
+                Some(Type::Pointer(Box::new(inner_ty)))
             }
 
             ExprKind::Index { array, index } => {
-                self.analyze_expr(array);
-                self.analyze_expr(index);
-            }
-
-            ExprKind::ArrayLit(elements) => {
-                for element in elements {
-                    self.analyze_expr(element);
+                let arr_ty = self.analyze_expr(array);
+                if let Some(idx_ty) = self.analyze_expr(index)
+                    && self.resolve_type(&idx_ty) != Type::Int
+                {
+                    self.push_error(
+                        format!("Array index must have type Int, found {:?}.", idx_ty),
+                        index.pos,
+                    );
+                }
+                match arr_ty.map(|t| self.resolve_type(&t)) {
+                    Some(Type::Array(inner, _)) => Some(*inner),
+                    Some(other) => {
+                        self.push_error(
+                            format!("Cannot index non-array type {:?}.", other),
+                            expression.pos,
+                        );
+                        None
+                    }
+                    None => None,
                 }
             }
 
-            ExprKind::Assign { target, value } | ExprKind::CompoundAssign { target, value, .. } => {
+            ExprKind::ArrayLit(elements) => {
+                let expected_elem = expected.and_then(|ty| match self.resolve_type(ty) {
+                    Type::Array(inner, _) => Some(*inner),
+                    _ => None,
+                });
+                if elements.is_empty() {
+                    if let Some(elem_ty) = expected_elem {
+                        return Some(Type::Array(Box::new(elem_ty), Some(0)));
+                    }
+                    self.push_error(
+                        "Cannot infer element type of empty array literal.",
+                        expression.pos,
+                    );
+                    return None;
+                }
+                let mut elem_ty: Option<Type> = expected_elem;
+                for element in elements {
+                    if let Some(ty) = self.analyze_expr_with_expected(element, elem_ty.as_ref()) {
+                        if let Some(expected_el) = &elem_ty {
+                            if !self.is_assignable(expected_el, &ty) {
+                                self.push_error(
+                                    format!(
+                                        "Array literal element type mismatch: expected {:?}, found {:?}.",
+                                        expected_el, ty
+                                    ),
+                                    element.pos,
+                                );
+                            }
+                        } else {
+                            elem_ty = Some(ty);
+                        }
+                    }
+                }
+                elem_ty.map(|t| Type::Array(Box::new(t), Some(elements.len())))
+            }
+
+            ExprKind::Assign { target, value } => {
                 self.validate_lvalue(target, "assign to");
-                self.analyze_expr(target);
-                self.analyze_expr(value);
+                let target_ty = self.analyze_expr(target);
+                let value_ty = self.analyze_expr_with_expected(value, target_ty.as_ref());
+                if let (Some(t_ty), Some(v_ty)) = (&target_ty, &value_ty)
+                    && !self.is_assignable(t_ty, v_ty)
+                {
+                    self.push_error(
+                        format!(
+                            "Assignment type mismatch: cannot assign {:?} to {:?}.",
+                            v_ty, t_ty
+                        ),
+                        expression.pos,
+                    );
+                }
+                target_ty
+            }
+
+            ExprKind::CompoundAssign { op, target, value } => {
+                self.validate_lvalue(target, "assign to");
+                let target_ty = self.analyze_expr(target);
+                let value_ty = self.analyze_expr(value);
+                if let (Some(t_ty), Some(v_ty)) = (&target_ty, &value_ty) {
+                    let t_res = self.resolve_type(t_ty);
+                    let v_res = self.resolve_type(v_ty);
+                    let valid = match op {
+                        CompoundAssignOp::Add => {
+                            (self.is_numeric(&t_res) && t_res == v_res)
+                                || (t_res == Type::String && v_res == Type::String)
+                        }
+                        CompoundAssignOp::Sub | CompoundAssignOp::Mul | CompoundAssignOp::Div => {
+                            self.is_numeric(&t_res) && t_res == v_res
+                        }
+                    };
+                    if !valid {
+                        self.push_error(
+                            format!(
+                                "Invalid compound assignment between {:?} and {:?}.",
+                                t_ty, v_ty
+                            ),
+                            expression.pos,
+                        );
+                    }
+                }
+                target_ty
             }
 
             ExprKind::PrefixUpdate { expr, .. } | ExprKind::PostfixUpdate { expr, .. } => {
                 self.validate_lvalue(expr, "modify");
-                self.analyze_expr(expr);
+                let ty = self.analyze_expr(expr);
+                if let Some(t) = &ty
+                    && !self.is_numeric(t)
+                {
+                    self.push_error(
+                        format!("Increment/decrement requires numeric type, found {:?}.", t),
+                        expression.pos,
+                    );
+                }
+                ty
             }
 
-            ExprKind::Unary { expr, .. } => {
-                self.analyze_expr(expr);
+            ExprKind::Unary { op, expr } => {
+                let ty = self.analyze_expr(expr)?;
+                let resolved = self.resolve_type(&ty);
+                match op {
+                    UnaryOp::Pos | UnaryOp::Neg => {
+                        if !self.is_numeric(&resolved) {
+                            self.push_error(
+                                format!(
+                                    "Unary numeric operator requires Int or Float, found {:?}.",
+                                    resolved
+                                ),
+                                expression.pos,
+                            );
+                            None
+                        } else {
+                            Some(resolved)
+                        }
+                    }
+                    UnaryOp::Not => {
+                        if resolved != Type::Bool {
+                            self.push_error(
+                                format!("Logical '!' requires Bool, found {:?}.", resolved),
+                                expression.pos,
+                            );
+                            None
+                        } else {
+                            Some(Type::Bool)
+                        }
+                    }
+                }
             }
 
-            ExprKind::Binary { left, right, .. } => {
-                self.analyze_expr(left);
-                self.analyze_expr(right);
+            ExprKind::Binary { op, left, right } => {
+                let left_ty = self.analyze_expr(left);
+                let right_ty = self.analyze_expr(right);
+                let (Some(l_ty), Some(r_ty)) = (left_ty, right_ty) else {
+                    return None;
+                };
+                let l_res = self.resolve_type(&l_ty);
+                let r_res = self.resolve_type(&r_ty);
+                match op {
+                    BinaryOp::Add => {
+                        if (self.is_numeric(&l_res) && l_res == r_res)
+                            || (l_res == Type::String && r_res == Type::String)
+                        {
+                            Some(l_res)
+                        } else {
+                            self.push_error(
+                                format!("Invalid operands for '+': {:?} and {:?}.", l_res, r_res),
+                                expression.pos,
+                            );
+                            None
+                        }
+                    }
+                    BinaryOp::Sub | BinaryOp::Mul | BinaryOp::Div => {
+                        if self.is_numeric(&l_res) && l_res == r_res {
+                            Some(l_res)
+                        } else {
+                            self.push_error(
+                                format!(
+                                    "Invalid arithmetic operands: {:?} and {:?}.",
+                                    l_res, r_res
+                                ),
+                                expression.pos,
+                            );
+                            None
+                        }
+                    }
+                    BinaryOp::Lt | BinaryOp::Le | BinaryOp::Gt | BinaryOp::Ge => {
+                        if self.is_numeric(&l_res) && l_res == r_res {
+                            Some(Type::Bool)
+                        } else {
+                            self.push_error(
+                                format!(
+                                    "Invalid comparison operands: {:?} and {:?}.",
+                                    l_res, r_res
+                                ),
+                                expression.pos,
+                            );
+                            None
+                        }
+                    }
+                    BinaryOp::Eq | BinaryOp::Ne => {
+                        if self.is_assignable(&l_res, &r_res) || self.is_assignable(&r_res, &l_res)
+                        {
+                            Some(Type::Bool)
+                        } else {
+                            self.push_error(
+                                format!("Cannot compare {:?} and {:?}.", l_res, r_res),
+                                expression.pos,
+                            );
+                            None
+                        }
+                    }
+                }
             }
 
             ExprKind::SelfRef => {
-                if self.current_impl_target.is_none() {
+                if let Some(target) = &self.current_impl_target {
+                    Some(Type::Named(target.clone()))
+                } else {
                     self.push_error(
                         "'self' can only be used inside an impl method.",
                         expression.pos,
                     );
+                    None
                 }
             }
 
-            ExprKind::IntLit(_)
-            | ExprKind::FloatLit(_)
-            | ExprKind::StringLit(_)
-            | ExprKind::BoolLit(_) => {}
+            ExprKind::IntLit(_) => Some(Type::Int),
+            ExprKind::FloatLit(_) => Some(Type::Float),
+            ExprKind::StringLit(_) => Some(Type::String),
+            ExprKind::BoolLit(_) => Some(Type::Bool),
+        }
+    }
+
+    fn analyze_call(
+        &mut self,
+        callee: &ExprNode,
+        args: &[ExprNode],
+        position: Location,
+    ) -> Option<Type> {
+        let arg_types: Vec<Option<Type>> = args.iter().map(|a| self.analyze_expr(a)).collect();
+
+        match &callee.kind {
+            ExprKind::Variable(name) => {
+                let Some(info) = self.scopes.lookup(name) else {
+                    self.push_error(format!("Undefined identifier '{}'.", name), callee.pos);
+                    return None;
+                };
+                self.resolutions.insert(callee.pos, info.id);
+                if info.kind != Symbol::Function {
+                    self.push_error(format!("'{}' is not callable.", name), callee.pos);
+                    return None;
+                }
+                if self.builtins.contains(name) {
+                    return Some(Type::Void);
+                }
+                if let Some(sig) = self.functions.get(name).cloned() {
+                    self.check_call_args(name, &sig, &arg_types, position);
+                    return Some(sig.return_type);
+                }
+                None
+            }
+            ExprKind::Field { object, name } => {
+                let obj_ty = self.analyze_expr(object)?;
+                let base_ty = match self.resolve_type(&obj_ty) {
+                    Type::Pointer(inner) => self.resolve_type(&inner),
+                    other => other,
+                };
+                if let Type::Named(type_name) = base_ty {
+                    if let Some(sig) = self.lookup_method_sig(&type_name, name) {
+                        self.check_call_args(name, &sig, &arg_types, position);
+                        return Some(sig.return_type);
+                    }
+                    self.push_error(
+                        format!("Unknown method '{}' on type '{}'.", name, type_name),
+                        position,
+                    );
+                } else {
+                    self.push_error(
+                        format!(
+                            "Cannot call method '{}' on non-class type {:?}.",
+                            name, obj_ty
+                        ),
+                        position,
+                    );
+                }
+                None
+            }
+            _ => {
+                self.analyze_expr(callee);
+                self.push_error("Expression is not callable.", callee.pos);
+                None
+            }
+        }
+    }
+
+    fn check_call_args(
+        &mut self,
+        name: &str,
+        sig: &FunctionSig,
+        arg_types: &[Option<Type>],
+        position: Location,
+    ) {
+        if arg_types.len() != sig.params.len() {
+            self.push_error(
+                format!(
+                    "Function '{}' expects {} arguments, got {}.",
+                    name,
+                    sig.params.len(),
+                    arg_types.len()
+                ),
+                position,
+            );
+            return;
+        }
+        for (idx, (expected, actual)) in sig.params.iter().zip(arg_types.iter()).enumerate() {
+            if let Some(act) = actual
+                && !self.is_assignable(expected, act)
+            {
+                self.push_error(
+                    format!(
+                        "Argument {} of '{}' expected {:?}, found {:?}.",
+                        idx + 1,
+                        name,
+                        expected,
+                        act
+                    ),
+                    position,
+                );
+            }
         }
     }
 
@@ -1102,7 +1672,13 @@ mod tests {
             ty: Type::Int,
         }];
 
-        let body = block(vec![variable_statement("age", variable_pos)]);
+        let body = block(vec![Node::new(
+            StmtKind::Return(Some(Node::new(
+                ExprKind::Variable("age".to_string()),
+                variable_pos,
+            ))),
+            variable_pos,
+        )]);
 
         let program = vec![function("employee", params, Some(body))];
 
@@ -1131,7 +1707,7 @@ mod tests {
             call_pos,
         );
 
-        let main_body = block(vec![Node::new(StmtKind::Expr(call), call_pos)]);
+        let main_body = block(vec![Node::new(StmtKind::Return(Some(call)), call_pos)]);
 
         let program = vec![
             function("main", vec![], Some(main_body)),
@@ -1559,6 +2135,177 @@ mod tests {
         assert!(
             msgs.iter()
                 .any(|m| m.contains("Cannot assign to non-variable 'writeln'"))
+        );
+    }
+
+    #[test]
+    fn rejects_type_mismatches_and_arity_errors() {
+        let mut analyzer = Analyzer::new();
+        let program = crate::frontend::parser::parse(
+            "test",
+            r#"
+            fn int add(int a, int b) {
+                return "wrong";
+            }
+            fn void main() {
+                int x = "hello";
+                if (42) {
+                    x = true;
+                }
+                int y = add(1);
+                int z = add(1, "two");
+            }
+            "#,
+        )
+        .unwrap();
+
+        analyzer.analyze(&program);
+        let msgs: Vec<&str> = analyzer
+            .errors()
+            .iter()
+            .map(|e| e.message.as_str())
+            .collect();
+        assert!(msgs.iter().any(|m| m.contains("Return type mismatch")));
+        assert!(
+            msgs.iter()
+                .any(|m| m.contains("Type mismatch in declaration of 'x'"))
+        );
+        assert!(
+            msgs.iter()
+                .any(|m| m.contains("Condition must have type Bool"))
+        );
+        assert!(msgs.iter().any(|m| m.contains("Assignment type mismatch")));
+        assert!(
+            msgs.iter()
+                .any(|m| m.contains("expects 2 arguments, got 1"))
+        );
+        assert!(
+            msgs.iter()
+                .any(|m| m.contains("Argument 2 of 'add' expected Int"))
+        );
+    }
+
+    #[test]
+    fn type_checks_arrays_pointers_aliases_and_methods() {
+        let mut analyzer = Analyzer::new();
+        let program = crate::frontend::parser::parse(
+            "test",
+            r#"
+            alias num = int;
+            archetype Animal {
+                fn void move();
+            }
+            class Dog {
+                string name;
+            }
+            impl Animal for Dog {
+                fn void move() {}
+            }
+            fn int sum_first(int[] arr) {
+                return arr[0];
+            }
+            fn void main() {
+                num a = 10;
+                int *p = &a;
+                int deref = *p;
+                int[2] nums = [1, 2];
+                int first = sum_first(nums);
+                Animal *animal = new Dog();
+                animal.move();
+            }
+            "#,
+        )
+        .unwrap();
+
+        analyzer.analyze(&program);
+        assert!(analyzer.errors().is_empty(), "{:?}", analyzer.errors());
+    }
+
+    #[test]
+    fn rejects_non_value_identifiers_and_non_callable_calls() {
+        let mut analyzer = Analyzer::new();
+        let program = crate::frontend::parser::parse(
+            "test",
+            r#"
+            class Dog { string name; }
+            impl Dog { fn string get_name() { return self.name; } }
+            fn int add(int a, int b) { return a + b; }
+            fn void main() {
+                string n = Dog.name;
+                string m = Dog.get_name();
+                Dog();
+                int x = 1;
+                x();
+                string add = "x";
+                int y = add(1, 2);
+            }
+            "#,
+        )
+        .unwrap();
+
+        analyzer.analyze(&program);
+        let msgs: Vec<&str> = analyzer
+            .errors()
+            .iter()
+            .map(|e| e.message.as_str())
+            .collect();
+        assert!(msgs.iter().any(|m| m.contains("'Dog' is not a value")));
+        assert!(msgs.iter().any(|m| m.contains("'Dog' is not callable")));
+        assert!(msgs.iter().any(|m| m.contains("'x' is not callable")));
+        assert!(msgs.iter().any(|m| m.contains("'add' is not callable")));
+    }
+
+    #[test]
+    fn handles_contextual_array_literals_string_compound_assign_and_missing_returns() {
+        let mut analyzer = Analyzer::new();
+        let program = crate::frontend::parser::parse(
+            "test",
+            r#"
+            class Animal {}
+            class Puppy extends Animal {}
+            fn int missing_ret(bool flag) {
+                if (flag) {
+                    return 1;
+                }
+            }
+            fn void main() {
+                Animal[] xs = [new Puppy(), new Animal()];
+                string s = "a";
+                s += "b";
+                int bad = [];
+                void v;
+            }
+            "#,
+        )
+        .unwrap();
+
+        analyzer.analyze(&program);
+        let msgs: Vec<&str> = analyzer
+            .errors()
+            .iter()
+            .map(|e| e.message.as_str())
+            .collect();
+        assert!(
+            msgs.iter()
+                .any(|m| m.contains("may not return a value on all code paths"))
+        );
+        assert!(
+            msgs.iter()
+                .any(|m| m.contains("Cannot infer element type of empty array literal"))
+        );
+        assert!(
+            msgs.iter()
+                .any(|m| m.contains("Type 'void' cannot be used"))
+        );
+        assert!(
+            !msgs
+                .iter()
+                .any(|m| m.contains("Array literal element type mismatch"))
+        );
+        assert!(
+            !msgs
+                .iter()
+                .any(|m| m.contains("Invalid compound assignment"))
         );
     }
 }
