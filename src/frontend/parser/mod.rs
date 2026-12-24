@@ -1,3 +1,5 @@
+#![allow(clippy::result_large_err)]
+
 pub mod ast;
 
 use crate::frontend::lexer::{LexError, Lexer, token::Token, token::TokenKind};
@@ -469,7 +471,7 @@ impl<'a> Parser<'a> {
                         let span = self.token_span(&size_token);
                         let size = match &size_token.kind {
                             TokenKind::Int(value) => {
-                                crate::frontend::lexer::token::parse_usize_literal(&value).map_err(
+                                crate::frontend::lexer::token::parse_usize_literal(value).map_err(
                                     |_| ParseError::InvalidArraySize {
                                         src: self.lexer.named_source(),
                                         span,
