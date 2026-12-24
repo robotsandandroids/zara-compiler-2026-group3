@@ -95,11 +95,11 @@ fn parse_with(parser: ParserKind, name: &str, source: &str) -> Result<String, St
             let mut text = String::new();
             for (i, step) in out.trace.iter().enumerate() {
                 text.push_str(&format!(
-                        "{:>3}. {:<50} | lookahead={:<12} | stack={}\n",
-                        i + 1,
-                        step.action,
-                        step.lookahead,
-                        step.stack
+                    "{:>3}. {:<50} | lookahead={:<12} | stack={}\n",
+                    i + 1,
+                    step.action,
+                    step.lookahead,
+                    step.stack
                 ));
             }
             if !out.conflicts.is_empty() {
@@ -147,19 +147,14 @@ fn main() -> ExitCode {
             // Stage 1: Parse the source into an AST.
             let program = match parser {
                 ParserKind::RecursiveDescent => {
-                    parser::parse(&name, &source)
-                        .map_err(|err| format!("{:?}", Report::new(err)))
+                    parser::parse(&name, &source).map_err(|err| format!("{:?}", Report::new(err)))
                 }
 
-                ParserKind::Lr => {
-                    lr_parser::parse(&name, &source)
-                        .map_err(|err| format!("{:?}", Report::new(err)))
-                }
+                ParserKind::Lr => lr_parser::parse(&name, &source)
+                    .map_err(|err| format!("{:?}", Report::new(err))),
 
                 ParserKind::BottomUp => {
-                    eprintln!(
-                        "Bottom-up parser is not yet supported for semantic analysis."
-                    );
+                    eprintln!("Bottom-up parser is not yet supported for semantic analysis.");
                     return ExitCode::from(1);
                 }
             };
@@ -170,7 +165,7 @@ fn main() -> ExitCode {
                     eprintln!("{err}");
                     return ExitCode::from(1);
                 }
-            };            // Stage 2: Perform semantic analysis.
+            }; // Stage 2: Perform semantic analysis.
             let mut analyzer = Analyzer::new();
             let errors = analyzer.analyze(&program);
             let has_errors = !errors.is_empty();
@@ -180,10 +175,7 @@ fn main() -> ExitCode {
                 return ExitCode::from(1);
             }
 
-            println!(
-                "Semantic analysis passed: {}",
-                file_path.display()
-            );
+            println!("Semantic analysis passed: {}", file_path.display());
         }
 
         return ExitCode::SUCCESS;
