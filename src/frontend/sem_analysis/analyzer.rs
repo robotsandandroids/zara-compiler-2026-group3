@@ -1,10 +1,13 @@
+use miette::{Diagnostic, NamedSource, Report, SourceOffset, SourceSpan};
 use std::collections::{HashMap, HashSet};
 use std::fmt;
+use std::sync::Arc;
+use thiserror::Error;
 use utils::Location;
 
 use crate::frontend::parser::ast::{
     ArchetypeDecl, BinaryOp, ClassDecl, CompoundAssignOp, DeclKind, DeclNode, ExprKind, ExprNode,
-    FunctionDecl, ImplDecl, Program, StmtKind, StmtNode, Type, UnaryOp,
+    FunctionDecl, ImplDecl, Node, Program, StmtKind, StmtNode, Type, UnaryOp,
 };
 
 use super::scope::ScopeArena;
@@ -16,6 +19,62 @@ use super::types::{ExprType, FunctionSig, format_type};
 pub struct SemanticError {
     pub message: String,
     pub position: Location,
+}
+
+#[derive(Error, Debug, Diagnostic)]
+#[error("{message}")]
+#[diagnostic(code(semantic::error))]
+struct SemanticDiagnostic {
+    message: String,
+    #[source_code]
+    src: Arc<NamedSource<String>>,
+    #[label("semantic error")]
+    span: SourceSpan,
+}
+
+#[derive(Error, Debug, Diagnostic)]
+#[error("{message}")]
+#[diagnostic(code(semantic::error))]
+struct SemanticPlainDiagnostic {
+    message: String,
+}
+
+impl SemanticError {
+    /// Converts this semantic error into a miette [`Report`] anchored to `source`.
+    pub fn to_report(&self, name: &str, source: &str) -> Report {
+        self.to_report_with_source(Arc::new(NamedSource::new(name, source.to_string())), source)
+    }
+
+    fn to_report_with_source(&self, src: Arc<NamedSource<String>>, source: &str) -> Report {
+        if self.position == (Location { row: 0, col: 0 }) {
+            return Report::new(SemanticPlainDiagnostic {
+                message: self.message.clone(),
+            });
+        }
+        let offset = SourceOffset::from_location(
+            source,
+            self.position.row as usize,
+            self.position.col as usize,
+        );
+        let len = token_span_len(source, offset.offset());
+        Report::new(SemanticDiagnostic {
+            message: self.message.clone(),
+            src,
+            span: SourceSpan::new(offset, len),
+        })
+    }
+}
+
+fn token_span_len(source: &str, start: usize) -> usize {
+    let Some(rest) = source.get(start..) else {
+        return 1;
+    };
+    let ident_len: usize = rest
+        .chars()
+        .take_while(|c| c.is_alphanumeric() || *c == '_')
+        .map(char::len_utf8)
+        .sum();
+    if ident_len > 0 { ident_len } else { 1 }
 }
 
 #[derive(Debug, Clone)]
@@ -36,6 +95,8 @@ struct ArchetypeInfo {
 pub struct Analyzer {
     scopes: ScopeArena,
     resolutions: HashMap<Location, SymbolId>,
+    decl_resolutions: HashMap<(Location, String), SymbolId>,
+    renameable_symbols: HashSet<SymbolId>,
     next_symbol_id: u32,
     errors: Vec<SemanticError>,
     classes: HashMap<String, ClassInfo>,
@@ -53,6 +114,8 @@ impl Analyzer {
         let mut analyzer = Self {
             scopes: ScopeArena::new(),
             resolutions: HashMap::new(),
+            decl_resolutions: HashMap::new(),
+            renameable_symbols: HashSet::new(),
             next_symbol_id: 0,
             errors: Vec::new(),
             classes: HashMap::new(),
@@ -153,15 +216,22 @@ impl Analyzer {
         data_type: Type,
         position: Location,
     ) -> bool {
+        let id = self.next_id();
+        let is_var = kind == Symbol::Variable;
         let info = SymbolInfo {
-            id: self.next_id(),
+            id,
             kind,
             data_type,
             value: None::<Value>,
             position,
         };
 
-        self.scopes.declare(name, info)
+        let inserted = self.scopes.declare(name.clone(), info);
+        if inserted && is_var {
+            self.decl_resolutions.insert((position, name), id);
+            self.renameable_symbols.insert(id);
+        }
+        inserted
     }
 
     fn push_error(&mut self, message: impl Into<String>, position: Location) {
@@ -1617,6 +1687,287 @@ impl Analyzer {
             eprintln!("{}", error);
         }
     }
+
+    pub fn print_diagnostics(&self, name: &str, source: &str) {
+        let src = Arc::new(NamedSource::new(name, source.to_string()));
+        for error in &self.errors {
+            eprintln!(
+                "{:?}",
+                error.to_report_with_source(Arc::clone(&src), source)
+            );
+        }
+    }
+
+    /// Returns a cloned AST with all local variables and parameters renamed to unique hygienic IDs.
+    ///
+    /// Callers should ensure [`Self::errors`] is empty first (or use [`Self::try_alpha_rename`]).
+    pub fn alpha_rename(&self, program: &Program) -> Program {
+        let mut renamer = AlphaRenamer::new(self, program);
+        program
+            .iter()
+            .map(|decl| renamer.rename_decl(decl))
+            .collect()
+    }
+
+    /// Runs [`Self::alpha_rename`] only if semantic analysis produced no errors.
+    pub fn try_alpha_rename(&self, program: &Program) -> Result<Program, &[SemanticError]> {
+        if !self.errors.is_empty() {
+            return Err(&self.errors);
+        }
+        Ok(self.alpha_rename(program))
+    }
+}
+
+struct AlphaRenamer {
+    scopes: Vec<HashMap<String, String>>,
+    reserved: HashSet<String>,
+    next_id: u32,
+}
+
+impl AlphaRenamer {
+    fn new(analyzer: &Analyzer, program: &Program) -> Self {
+        let mut reserved: HashSet<String> = analyzer.builtins.iter().cloned().collect();
+        reserved.extend(analyzer.functions.keys().cloned());
+        reserved.extend(analyzer.classes.keys().cloned());
+        reserved.extend(analyzer.archetypes.keys().cloned());
+        for decl in program {
+            match &decl.kind {
+                DeclKind::Function(f) => {
+                    reserved.insert(f.name.clone());
+                }
+                DeclKind::Class(c) => {
+                    reserved.insert(c.name.clone());
+                }
+                DeclKind::Archetype(a) => {
+                    reserved.insert(a.name.clone());
+                }
+                DeclKind::TypeAlias { name, .. } => {
+                    reserved.insert(name.clone());
+                }
+                DeclKind::Impl(_) => {}
+            }
+        }
+        Self {
+            scopes: vec![HashMap::new()],
+            reserved,
+            next_id: 0,
+        }
+    }
+
+    fn enter_scope(&mut self) {
+        self.scopes.push(HashMap::new());
+    }
+
+    fn exit_scope(&mut self) {
+        if self.scopes.len() > 1 {
+            self.scopes.pop();
+        }
+    }
+
+    fn fresh_name(&mut self, original: &str) -> String {
+        loop {
+            let candidate = format!("{}_{}", original, self.next_id);
+            self.next_id += 1;
+            if self.reserved.insert(candidate.clone()) {
+                if let Some(frame) = self.scopes.last_mut() {
+                    frame.insert(original.to_string(), candidate.clone());
+                }
+                return candidate;
+            }
+        }
+    }
+
+    fn lookup(&self, name: &str) -> Option<&str> {
+        self.scopes
+            .iter()
+            .rev()
+            .find_map(|frame| frame.get(name).map(String::as_str))
+    }
+
+    fn rename_decl(&mut self, decl: &DeclNode) -> DeclNode {
+        let kind = match &decl.kind {
+            DeclKind::Function(func) => DeclKind::Function(self.rename_function(func)),
+            DeclKind::Impl(impl_decl) => DeclKind::Impl(ImplDecl {
+                target: impl_decl.target.clone(),
+                archetype: impl_decl.archetype.clone(),
+                methods: impl_decl
+                    .methods
+                    .iter()
+                    .map(|m| Node::new(self.rename_function(&m.kind), m.pos))
+                    .collect(),
+            }),
+            DeclKind::Archetype(archetype) => DeclKind::Archetype(ArchetypeDecl {
+                name: archetype.name.clone(),
+                methods: archetype
+                    .methods
+                    .iter()
+                    .map(|m| Node::new(self.rename_function(&m.kind), m.pos))
+                    .collect(),
+            }),
+            other => other.clone(),
+        };
+        Node::new(kind, decl.pos)
+    }
+
+    fn rename_function(&mut self, func: &FunctionDecl) -> FunctionDecl {
+        self.enter_scope();
+        let params = func
+            .params
+            .iter()
+            .map(|p| crate::frontend::parser::ast::Param {
+                ty: p.ty.clone(),
+                name: self.fresh_name(&p.name),
+            })
+            .collect();
+        let body = func.body.as_ref().map(|b| self.rename_stmt(b));
+        self.exit_scope();
+        FunctionDecl {
+            name: func.name.clone(),
+            return_type: func.return_type.clone(),
+            params,
+            body,
+        }
+    }
+
+    fn rename_stmt(&mut self, stmt: &StmtNode) -> StmtNode {
+        let kind = match &stmt.kind {
+            StmtKind::Empty | StmtKind::Break | StmtKind::Continue => stmt.kind.clone(),
+            StmtKind::TypeAlias { .. } => stmt.kind.clone(),
+            StmtKind::Return(expr) => StmtKind::Return(expr.as_ref().map(|e| self.rename_expr(e))),
+            StmtKind::VarDecl { ty, name, init } => {
+                // Rename initializer before introducing the new variable in scope.
+                let new_init = init.as_ref().map(|e| self.rename_expr(e));
+                let new_name = self.fresh_name(name);
+                StmtKind::VarDecl {
+                    ty: ty.clone(),
+                    name: new_name,
+                    init: new_init,
+                }
+            }
+            StmtKind::VarDecls { ty, decls } => StmtKind::VarDecls {
+                ty: ty.clone(),
+                decls: decls
+                    .iter()
+                    .map(|d| {
+                        let new_init = d.init.as_ref().map(|e| self.rename_expr(e));
+                        let new_name = self.fresh_name(&d.name);
+                        crate::frontend::parser::ast::VarDeclarator {
+                            name: new_name,
+                            init: new_init,
+                        }
+                    })
+                    .collect(),
+            },
+            StmtKind::Expr(expr) => StmtKind::Expr(self.rename_expr(expr)),
+            StmtKind::Block(stmts) => {
+                self.enter_scope();
+                let renamed = stmts.iter().map(|s| self.rename_stmt(s)).collect();
+                self.exit_scope();
+                StmtKind::Block(renamed)
+            }
+            StmtKind::If {
+                condition,
+                then_branch,
+                else_branch,
+            } => StmtKind::If {
+                condition: self.rename_expr(condition),
+                then_branch: Box::new(self.rename_stmt(then_branch)),
+                else_branch: else_branch.as_ref().map(|b| Box::new(self.rename_stmt(b))),
+            },
+            StmtKind::While { condition, body } => StmtKind::While {
+                condition: self.rename_expr(condition),
+                body: Box::new(self.rename_stmt(body)),
+            },
+            StmtKind::DoWhile { body, condition } => StmtKind::DoWhile {
+                body: Box::new(self.rename_stmt(body)),
+                condition: self.rename_expr(condition),
+            },
+            StmtKind::For {
+                init,
+                condition,
+                update,
+                body,
+            } => {
+                self.enter_scope();
+                let new_init = init.as_ref().map(|s| Box::new(self.rename_stmt(s)));
+                let new_cond = condition.as_ref().map(|e| self.rename_expr(e));
+                let new_upd = update.as_ref().map(|e| self.rename_expr(e));
+                let new_body = Box::new(self.rename_stmt(body));
+                self.exit_scope();
+                StmtKind::For {
+                    init: new_init,
+                    condition: new_cond,
+                    update: new_upd,
+                    body: new_body,
+                }
+            }
+        };
+        Node::new(kind, stmt.pos)
+    }
+
+    fn rename_expr(&mut self, expr: &ExprNode) -> ExprNode {
+        let kind = match &expr.kind {
+            ExprKind::Variable(name) => {
+                let renamed = self
+                    .lookup(name)
+                    .map(str::to_string)
+                    .unwrap_or_else(|| name.clone());
+                ExprKind::Variable(renamed)
+            }
+            ExprKind::Call { callee, args } => ExprKind::Call {
+                callee: Box::new(self.rename_expr(callee)),
+                args: args.iter().map(|a| self.rename_expr(a)).collect(),
+            },
+            ExprKind::Field { object, name } => ExprKind::Field {
+                object: Box::new(self.rename_expr(object)),
+                name: name.clone(),
+            },
+            ExprKind::New { class, args } => ExprKind::New {
+                class: class.clone(),
+                args: args.iter().map(|a| self.rename_expr(a)).collect(),
+            },
+            ExprKind::DynamicCast(inner) => {
+                ExprKind::DynamicCast(Box::new(self.rename_expr(inner)))
+            }
+            ExprKind::Deref(inner) => ExprKind::Deref(Box::new(self.rename_expr(inner))),
+            ExprKind::AddressOf(inner) => ExprKind::AddressOf(Box::new(self.rename_expr(inner))),
+            ExprKind::Index { array, index } => ExprKind::Index {
+                array: Box::new(self.rename_expr(array)),
+                index: Box::new(self.rename_expr(index)),
+            },
+            ExprKind::ArrayLit(elems) => {
+                ExprKind::ArrayLit(elems.iter().map(|e| self.rename_expr(e)).collect())
+            }
+            ExprKind::Assign { target, value } => ExprKind::Assign {
+                target: Box::new(self.rename_expr(target)),
+                value: Box::new(self.rename_expr(value)),
+            },
+            ExprKind::CompoundAssign { op, target, value } => ExprKind::CompoundAssign {
+                op: *op,
+                target: Box::new(self.rename_expr(target)),
+                value: Box::new(self.rename_expr(value)),
+            },
+            ExprKind::PrefixUpdate { op, expr: inner } => ExprKind::PrefixUpdate {
+                op: *op,
+                expr: Box::new(self.rename_expr(inner)),
+            },
+            ExprKind::PostfixUpdate { op, expr: inner } => ExprKind::PostfixUpdate {
+                op: *op,
+                expr: Box::new(self.rename_expr(inner)),
+            },
+            ExprKind::Binary { op, left, right } => ExprKind::Binary {
+                op: *op,
+                left: Box::new(self.rename_expr(left)),
+                right: Box::new(self.rename_expr(right)),
+            },
+            ExprKind::Unary { op, expr: inner } => ExprKind::Unary {
+                op: *op,
+                expr: Box::new(self.rename_expr(inner)),
+            },
+            other => other.clone(),
+        };
+        Node::new(kind, expr.pos)
+    }
 }
 
 impl Default for Analyzer {
@@ -2312,5 +2663,101 @@ mod tests {
                 .message
                 .contains("no field or method named 'unknown'")
         );
+    }
+
+    #[test]
+    fn alpha_renames_shadowed_variables_and_preserves_functions() {
+        let mut analyzer = Analyzer::new();
+        let program = crate::frontend::parser::parse(
+            "test",
+            r#"
+            fn int helper(int x) {
+                return x + 1;
+            }
+            fn int main() {
+                int x = 10;
+                {
+                    int x = 20;
+                    writeln(x);
+                }
+                return helper(x);
+            }
+            "#,
+        )
+        .unwrap();
+
+        analyzer.analyze(&program);
+        assert!(analyzer.errors().is_empty(), "{:?}", analyzer.errors());
+
+        let renamed = analyzer.alpha_rename(&program);
+        let DeclKind::Function(main_fn) = &renamed[1].kind else {
+            panic!("expected main function");
+        };
+        let Some(StmtKind::Block(stmts)) = main_fn.body.as_ref().map(|b| &b.kind) else {
+            panic!("expected block body");
+        };
+        let StmtKind::VarDecl {
+            name: outer_name, ..
+        } = &stmts[0].kind
+        else {
+            panic!("expected outer var decl");
+        };
+        let StmtKind::Block(inner_stmts) = &stmts[1].kind else {
+            panic!("expected inner block");
+        };
+        let StmtKind::VarDecl {
+            name: inner_name, ..
+        } = &inner_stmts[0].kind
+        else {
+            panic!("expected inner var decl");
+        };
+        assert_ne!(outer_name, "x");
+        assert_ne!(inner_name, "x");
+        assert_ne!(outer_name, inner_name);
+
+        let StmtKind::Return(Some(ret_expr)) = &stmts[2].kind else {
+            panic!("expected return");
+        };
+        let ExprKind::Call { callee, args } = &ret_expr.kind else {
+            panic!("expected call");
+        };
+        assert!(matches!(&callee.kind, ExprKind::Variable(n) if n == "helper"));
+        assert!(matches!(&args[0].kind, ExprKind::Variable(n) if n == outer_name));
+    }
+
+    #[test]
+    fn alpha_renames_lr_parsed_programs_and_avoids_top_level_collisions() {
+        let source = r#"
+            fn int x_0() { return 1; }
+            fn int main() {
+                int x = 5;
+                int y = 6;
+                {
+                    int x = x + y;
+                    writeln(x);
+                }
+                return x + x_0();
+            }
+        "#;
+        let lr_program = crate::frontend::lr_parser::parse("test", source).unwrap();
+        let mut analyzer = Analyzer::new();
+        analyzer.analyze(&lr_program);
+        assert!(analyzer.errors().is_empty(), "{:?}", analyzer.errors());
+
+        let renamed = analyzer.try_alpha_rename(&lr_program).unwrap();
+        let mut reanalyzer = Analyzer::new();
+        reanalyzer.analyze(&renamed);
+        assert!(reanalyzer.errors().is_empty(), "{:?}", reanalyzer.errors());
+
+        let DeclKind::Function(main_fn) = &renamed[1].kind else {
+            panic!("expected main");
+        };
+        let Some(StmtKind::Block(stmts)) = main_fn.body.as_ref().map(|b| &b.kind) else {
+            panic!("expected block");
+        };
+        let StmtKind::VarDecl { name: outer_x, .. } = &stmts[0].kind else {
+            panic!("expected var decl");
+        };
+        assert_ne!(outer_x, "x_0");
     }
 }
