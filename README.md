@@ -28,6 +28,18 @@ cargo run -- examples/hello_world.zara
 The grammar for the syntax used by the examples is available in
 [`examples/zara.ebnf`](examples/zara.ebnf).
 
+### Syntax-directed translation
+
+The compiler can translate a parsed program into readable three-address code:
+
+```bash
+cargo run -- translate examples/functions.zara
+cargo run -- translate --parser lr examples/loops.zara
+```
+
+The translation rules are described in
+[`docs/syntax_directed_translation.md`](docs/syntax_directed_translation.md).
+
 ### Running tests
 
 ```bash

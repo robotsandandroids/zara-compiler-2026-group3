@@ -63,6 +63,17 @@ enum Command {
         #[arg(required = true)]
         files: Vec<PathBuf>,
     },
+
+    /// Translate a file to three-address code using syntax-directed translation
+    Translate {
+        /// Parser implementation to use
+        #[arg(short, long, value_enum, default_value = "rd")]
+        parser: ParserKind,
+
+        /// Files to translate
+        #[arg(required = true)]
+        files: Vec<PathBuf>,
+    },
 }
 
 fn read_source(file_path: &Path) -> Result<(String, String), ExitCode> {
@@ -178,6 +189,37 @@ fn main() -> ExitCode {
             println!("Semantic analysis passed: {}", file_path.display());
         }
 
+        return ExitCode::SUCCESS;
+    }
+
+    if let Some(Command::Translate { parser, files }) = args.command {
+        for file_path in files {
+            let (name, source) = match read_source(&file_path) {
+                Ok(source) => source,
+                Err(code) => return code,
+            };
+
+            let program = match parser {
+                ParserKind::RecursiveDescent => {
+                    parser::parse(&name, &source).map_err(|err| format!("{:?}", Report::new(err)))
+                }
+                ParserKind::Lr => lr_parser::parse(&name, &source)
+                    .map_err(|err| format!("{:?}", Report::new(err))),
+                ParserKind::BottomUp => frontend::bottom_up::parse_with_trace(&name, &source)
+                    .map(|output| output.ast)
+                    .map_err(|err| format!("{:?}", Report::new(err))),
+            };
+
+            let program = match program {
+                Ok(program) => program,
+                Err(err) => {
+                    eprintln!("{err}");
+                    return ExitCode::from(1);
+                }
+            };
+
+            println!("{}", frontend::translation::translate(&program));
+        }
         return ExitCode::SUCCESS;
     }
 
