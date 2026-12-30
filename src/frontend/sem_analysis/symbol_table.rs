@@ -1,7 +1,7 @@
 use super::symbol::SymbolInfo;
+use crate::frontend::sem_analysis::symbol::SymbolId;
 use std::collections::HashMap;
 use std::collections::hash_map::Entry;
-use crate::frontend::sem_analysis::symbol::SymbolId;
 
 #[derive(Debug, PartialEq, Clone)]
 pub struct SymbolTable {
